@@ -165,3 +165,7 @@ Copias sin modificar de los XSD oficiales (cabeceras de la AEAT incluidas), comp
 - `xmldsig-core-schema.xsd` es el esquema del W3C (https://www.w3.org/TR/xmldsig-core/xmldsig-core-schema.xsd) sin su `DOCTYPE` externo, para validar sin red.
 - `SuministroInformacion.xsd` importa xmldsig desde una URL remota; al cargarlo, el simulador cambia esa ruta por la copia local **solo en memoria**. El fichero en disco no se toca.
 - `sim-soap-envelope.xsd` es propio del simulador: un sobre SOAP 1.1 mínimo que valida el contenido del `Body` contra los XSD oficiales.
+
+## Licencia
+
+Código bajo [Apache-2.0](LICENSE). Los ficheros de `schemas/` (XSD, WSDL y `errores.properties`) son documentos publicados por la AEAT y se incluyen sin modificar, solo para validar; no están cubiertos por esa licencia.

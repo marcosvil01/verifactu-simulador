@@ -2,6 +2,22 @@
   "name": "verifactu-simulador",
   "version": "0.1.0",
   "description": "Simulador local del servicio web VERI*FACTU de la AEAT para probar SIF sin certificado",
+  "license": "Apache-2.0",
+  "author": "marcosvil01",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marcosvil01/verifactu-simulador.git"
+  },
+  "keywords": [
+    "verifactu",
+    "veri*factu",
+    "aeat",
+    "sif",
+    "facturacion",
+    "simulador",
+    "soap",
+    "testing"
+  ],
   "type": "module",
   "private": true,
   "bin": {
