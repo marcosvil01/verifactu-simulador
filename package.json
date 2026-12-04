@@ -1,0 +1,28 @@
+{
+  "name": "verifactu-simulador",
+  "version": "0.1.0",
+  "description": "Simulador local del servicio web VERI*FACTU de la AEAT para probar SIF sin certificado",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "verifactu-simulador": "dist/cli.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "start": "pnpm build && node dist/cli.js"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.12.1",
+    "xmllint-wasm": "^5.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
