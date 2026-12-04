@@ -2,10 +2,11 @@ import { randomBytes } from 'node:crypto';
 import { err, type ErrorAeat } from './errores.js';
 import { camposAnulacion, cadenaHuella, camposAlta, huella, huellaAltaValida, type DatosAlta } from './hash.js';
 import { claveFactura, type EstadoGuardado, type Registro, type Store } from './store.js';
-import { bienFormado, el, fault, NS, nodo, parsear, serializar, sobre, txt, validarSobre, type Nodo } from './xml.js';
+import { bienFormado, camposIncorrectosPorRegistro, el, fault, NS, nodo, parsear, serializar, sobre, txt, validarSobre, type Nodo } from './xml.js';
 
 export interface Respuesta { status: number; body: string }
-export interface OpcionesSoap { tiempoEspera: number; forzar?: number }
+/** forzar: devuelve (y consume) el código de error inyectado; solo se llama en RegFactuSistemaFacturacion. */
+export interface OpcionesSoap { tiempoEspera: number; forzar?: () => number | undefined }
 
 const faultAeat = (e: ErrorAeat, detalle = '') =>
   ({ status: 500, body: fault('env:Client', `Codigo[${e.codigo}].${e.texto}${detalle ? ` ${detalle}` : ''}`) });
@@ -36,16 +37,27 @@ const recortar = (s: string | undefined, n: number) => (s && s.length > n ? s.sl
 
 export async function procesarSoap(xml: string, store: Store, opts: OpcionesSoap): Promise<Respuesta> {
   if (!xml.trim()) return faultAeat(err(4138));
+  // Sin DTD: nada de entidades externas ni expansión exponencial (los mensajes de la AEAT no llevan DOCTYPE).
+  if (/<!DOCTYPE/i.test(xml)) return faultAeat(err(4103), 'No se admite DOCTYPE.');
   const wf = bienFormado(xml);
   if (wf !== true) return faultAeat(err(4103), wf);
   const xsd = await validarSobre(xml);
-  if (!xsd.valido) return faultAeat(err(4102), xsd.errores.slice(0, 3).join(' | '));
-
-  const forzado = opts.forzar === undefined ? undefined : err(opts.forzar);
-  if (forzado?.categoria === 'envio') return faultAeat(forzado);
+  let incorrectos = new Map<number, string>();
+  if (!xsd.valido) {
+    const parseo = xsd.errores.find((e) => e.startsWith('parser error'));
+    if (parseo) return faultAeat(err(4103), parseo);
+    const porRegistro = await camposIncorrectosPorRegistro(xml);
+    if (!porRegistro) return faultAeat(err(4102), xsd.errores.slice(0, 3).join(' | '));
+    incorrectos = porRegistro;
+  }
 
   const body = nodo(parsear(xml), 'Envelope/Body') ?? {};
-  if (body.RegFactuSistemaFacturacion) return registrar(body.RegFactuSistemaFacturacion as Nodo, store, opts.tiempoEspera, forzado);
+  if (body.RegFactuSistemaFacturacion) {
+    const codigo = opts.forzar?.();
+    const forzado = codigo === undefined ? undefined : err(codigo);
+    if (forzado?.categoria === 'envio') return faultAeat(forzado);
+    return registrar(body.RegFactuSistemaFacturacion as Nodo, store, opts.tiempoEspera, incorrectos, forzado);
+  }
   if (body.ConsultaFactuSistemaFacturacion) return consultar(body.ConsultaFactuSistemaFacturacion as Nodo, store);
   return { status: 500, body: fault('env:Client', 'Operación no soportada por este servicio') };
 }
@@ -64,7 +76,7 @@ interface Linea {
 
 interface Contexto { store: Store; nif: string; hoy: string; csv: string; idPeticion: string; nifPresentador: string; ts: string }
 
-function registrar(peticion: Nodo, store: Store, tiempoEspera: number, forzado?: ErrorAeat): Respuesta {
+function registrar(peticion: Nodo, store: Store, tiempoEspera: number, incorrectos: Map<number, string>, forzado?: ErrorAeat): Respuesta {
   const cab = peticion.Cabecera as Nodo;
   if (nodo(cab, 'RemisionRequerimiento')) return faultAeat(err(4126));
   const ahora = ahoraMadrid();
@@ -75,7 +87,9 @@ function registrar(peticion: Nodo, store: Store, tiempoEspera: number, forzado?:
     nifPresentador: txt(cab, 'Representante/NIF') ?? nif,
   };
 
-  const lineas = (peticion.RegistroFactura as Nodo[]).map((rf) => {
+  const lineas = (peticion.RegistroFactura as Nodo[]).map((rf, i) => {
+    const campo = incorrectos.get(i);
+    if (campo) return lineaValorIncorrecto(rf, campo);
     const alta = nodo(rf, 'RegistroAlta');
     const { linea, aplicar } = alta ? evaluarAlta(alta, ctx) : evaluarAnulacion(nodo(rf, 'RegistroAnulacion')!, ctx);
     if (forzado?.categoria === 'rechazo') Object.assign(linea, { estado: 'Incorrecto', error: forzado, detalle: undefined, duplicado: undefined });
@@ -97,6 +111,26 @@ function registrar(peticion: Nodo, store: Store, tiempoEspera: number, forzado?:
     + lineas.map(lineaXml).join('')
     + '</sfR:RespuestaRegFactuSistemaFacturacion>';
   return { status: 200, body: sobre(cuerpo) };
+}
+
+/** Registro que no cumple el XSD en el valor de un campo: Incorrecto 1100, sin validación de negocio. */
+function lineaValorIncorrecto(rf: Nodo, campo: string): Linea {
+  const alta = nodo(rf, 'RegistroAlta'), reg = alta ?? nodo(rf, 'RegistroAnulacion') ?? {};
+  const sufijo = alta ? '' : 'Anulada';
+  const v = (ruta: string) => (ruta.endsWith(campo) ? undefined : txt(reg, ruta)); // no repetir en la respuesta el valor inválido
+  const e = err(1100);
+  return {
+    id: {
+      IDEmisorFactura: txt(reg, `IDFactura/IDEmisorFactura${sufijo}`) ?? '',
+      NumSerieFactura: txt(reg, `IDFactura/NumSerieFactura${sufijo}`) ?? '',
+      FechaExpedicionFactura: txt(reg, `IDFactura/FechaExpedicionFactura${sufijo}`) ?? '',
+    },
+    op: alta ? { TipoOperacion: 'Alta', Subsanacion: v('Subsanacion'), RechazoPrevio: v('RechazoPrevio') }
+      : { TipoOperacion: 'Anulacion', RechazoPrevio: v('RechazoPrevio'), SinRegistroPrevio: v('SinRegistroPrevio') },
+    refExterna: v('RefExterna'),
+    estado: 'Incorrecto',
+    error: { ...e, texto: e.texto.replace(/\.$/, `: ${campo}`) },
+  };
 }
 
 const ESTADO_DUPLICADO: Record<EstadoGuardado, string> = { Correcto: 'Correcta', AceptadoConErrores: 'AceptadaConErrores', Anulado: 'Anulada' };
@@ -136,9 +170,9 @@ function avisosCadena(reg: Nodo, ctx: Contexto, propio: Linea['id'], huellaPropi
   const cadena = ctx.store.datos.cadenas[clave];
   if (cadena?.huellas.includes(huellaPropia)) return []; // reenvío de un registro ya recibido: no es un eslabón nuevo
   const previo = cadena?.ultimo;
-  ctx.store.datos.cadenas[clave] = { ultimo: { ...propio, Huella: huellaPropia }, huellas: [...(cadena?.huellas ?? []), huellaPropia] };
+  ctx.store.datos.cadenas[clave] = { ...cadena, ultimo: { ...propio, Huella: huellaPropia }, huellas: [...(cadena?.huellas ?? []), huellaPropia] };
   const avisos: Aviso[] = [];
-  if (txt(reg, 'Encadenamiento/PrimerRegistro') === 'S' && previo) avisos.push({ codigo: 2007 });
+  if (txt(reg, 'Encadenamiento/PrimerRegistro') === 'S' && cadena?.aceptados) avisos.push({ codigo: 2007 });
   const ant = nodo(reg, 'Encadenamiento/RegistroAnterior');
   if (!ant) return avisos;
   const h = txt(ant, 'Huella') ?? '';
@@ -151,6 +185,11 @@ function avisosCadena(reg: Nodo, ctx: Contexto, propio: Linea['id'], huellaPropi
     avisos.push({ codigo: 2003, detalle: `[simulador] RegistroAnterior no coincide con el último registro recibido de este SIF: IDEmisorFactura=${previo.IDEmisorFactura}, NumSerieFactura=${previo.NumSerieFactura}, FechaExpedicionFactura=${previo.FechaExpedicionFactura}, Huella=${previo.Huella}` });
   }
   return avisos;
+}
+
+function marcarAceptado(reg: Nodo, ctx: Contexto): void {
+  const cadena = ctx.store.datos.cadenas[claveCadena(reg, ctx.nif)];
+  if (cadena) cadena.aceptados = true;
 }
 
 function resultado(linea: Linea, rechazo: number | undefined, avisos: Aviso[]): Linea {
@@ -179,12 +218,27 @@ function evaluarAlta(alta: Nodo, ctx: Contexto): Evaluacion {
   const tipo = datos.TipoFactura, esR = tipo.startsWith('R'), tr = txt(alta, 'TipoRectificativa');
   const fecha = ymd(id.FechaExpedicionFactura);
   const subsanacion = subs === 'S' && rp !== 'X'; // alta de subsanación: el registro debe existir
+  const emitida = txt(alta, 'EmitidaPorTerceroODestinatario'), tercero = nodo(alta, 'Tercero');
+  const detallesF2 = (nodo(alta, 'Desglose')?.DetalleDesglose ?? []) as Nodo[];
+  const f2SobreLimite = tipo === 'F2' && !txt(alta, 'NumRegistroAcuerdoFacturacion') && txt(alta, 'FacturaSinIdentifDestinatarioArt61d') !== 'S'
+    && detallesF2.reduce((s, d) => s + centimos(txt(d, 'BaseImponibleOimporteNoSujeto')) + centimos(txt(d, 'CuotaRepercutida')), 0) > 301000;
+  const macrodato = Math.abs(centimos(datos.ImporteTotal)) >= 10000000000;
   const rechazo =
     id.IDEmisorFactura !== ctx.nif ? 1108
     : /[^\x20-\x7E]|["'<>=]/.test(id.NumSerieFactura) ? 1130
     : !fecha ? 1105
     : fecha > ctx.hoy ? 1112
     : fecha < '20241028' ? 1152
+    : txt(alta, 'FacturaSimplificadaArt7273') === 'S' && !['F1', 'F3', 'R1', 'R2', 'R3', 'R4'].includes(tipo) ? 1183
+    : txt(alta, 'FacturaSinIdentifDestinatarioArt61d') === 'S' && !['F2', 'R5'].includes(tipo) ? 1185
+    : txt(alta, 'Macrodato') === 'S' && !macrodato ? 1138
+    : macrodato && txt(alta, 'Macrodato') !== 'S' ? 1139
+    : tercero && !emitida ? 1155
+    : tercero && emitida === 'D' ? 1159
+    : emitida === 'T' && !tercero ? 1186
+    : emitida === 'D' && !nodo(alta, 'Destinatarios') ? 1158
+    : emitida === 'T' && txt(tercero, 'NIF') === id.IDEmisorFactura ? 1188
+    : f2SobreLimite ? 1150
     : esR && !tr ? 1114
     : !esR && tr ? 1115
     : nodo(alta, 'FacturasSustituidas') && tipo !== 'F3' ? 1116
@@ -218,6 +272,7 @@ function evaluarAlta(alta: Nodo, ctx: Contexto): Evaluacion {
   return {
     linea,
     aplicar: (l) => {
+      marcarAceptado(alta, ctx);
       ctx.store.datos.registros[clave] = {
         ...id, estado: l.estado === 'Correcto' ? 'Correcto' : 'AceptadoConErrores',
         codigoError: l.error?.codigo, descripcionError: l.error?.texto,
@@ -256,6 +311,7 @@ function evaluarAnulacion(an: Nodo, ctx: Contexto): Evaluacion {
   return {
     linea,
     aplicar: (l) => {
+      marcarAceptado(an, ctx);
       ctx.store.datos.registros[clave] = {
         ...id, ...previo, estado: 'Anulado',
         codigoError: l.error?.codigo, descripcionError: l.error?.texto,

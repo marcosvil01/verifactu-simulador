@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { crearServidor, RUTA_QR, RUTA_SOAP } from '../src/server.js';
@@ -12,10 +13,11 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(servidor.address() as AddressInfo).port}`;
 });
 afterAll(() => new Promise<void>((r) => servidor.close(() => r())));
-beforeEach(async () => { await fetch(`${base}/_sim/reset`, { method: 'POST' }); });
+const JSON_CT = { 'Content-Type': 'application/json' };
+beforeEach(async () => { await fetch(`${base}/_sim/reset`, { method: 'POST', headers: JSON_CT }); });
 
 const soap = (xml: string) => fetch(`${base}${RUTA_SOAP}`, { method: 'POST', headers: { 'Content-Type': 'text/xml; charset=UTF-8' }, body: xml });
-const fallo = (f: object) => fetch(`${base}/_sim/faults`, { method: 'POST', body: JSON.stringify(f) });
+const fallo = (f: object) => fetch(`${base}/_sim/faults`, { method: 'POST', headers: JSON_CT, body: JSON.stringify(f) });
 const ejemplo = (f: string) => readFileSync(new URL(`../examples/${f}`, import.meta.url), 'utf8');
 
 describe('extremo a extremo por HTTP', () => {
@@ -72,7 +74,7 @@ describe('inyección de fallos', () => {
   test('rechaza definiciones de fallo no válidas', async () => {
     expect((await fallo({ type: 'http', status: 200 })).status).toBe(400);
     expect((await fallo({ type: 'nada' })).status).toBe(400);
-    expect((await fetch(`${base}/_sim/faults`, { method: 'POST', body: '{' })).status).toBe(400);
+    expect((await fetch(`${base}/_sim/faults`, { method: 'POST', headers: JSON_CT, body: '{' })).status).toBe(400);
   });
 });
 
@@ -100,5 +102,44 @@ describe('cotejo QR (ValidarQR)', () => {
     const r = await qr('nif=89890001K&numserie=A&fecha=01-01-2025&importe=1');
     expect(r.headers.get('content-type')).toContain('text/html');
     expect(await r.text()).toContain('No encontrada');
+  });
+});
+
+describe('revisión: protección CSRF y DNS rebinding', () => {
+  /** Petición cruda para poder fijar Host y Origin (fetch no permite cambiar Host). */
+  function cruda(ruta: string, cabeceras: Record<string, string>, cuerpo = '', metodo = 'POST'): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const { port } = servidor.address() as AddressInfo;
+      const req = request({ host: '127.0.0.1', port, path: ruta, method: metodo, headers: cabeceras }, (res) => { res.resume(); resolve(res.statusCode!); });
+      req.on('error', reject);
+      req.end(cuerpo);
+    });
+  }
+
+  test('Host ajeno -> 403 (admin y SOAP)', async () => {
+    expect(await cruda('/_sim/reset', { Host: 'attacker.example', 'Content-Type': 'application/json' })).toBe(403);
+    expect(await cruda('/_sim/records', { Host: 'attacker.example:8080' }, '', 'GET')).toBe(403);
+    expect(await cruda(RUTA_SOAP, { Host: 'attacker.example', 'Content-Type': 'text/xml' }, regFactu([alta({ num: 'H-1' }).xml]))).toBe(403);
+    expect(await cruda('/_sim/records', { Host: 'localhost:8080' }, '', 'GET')).toBe(200);
+  });
+
+  test('Origin ajeno -> 403; POST de admin sin JSON -> 415', async () => {
+    expect(await cruda('/_sim/reset', { Origin: 'http://attacker.example', 'Content-Type': 'application/json' })).toBe(403);
+    expect(await cruda(RUTA_SOAP, { Origin: 'http://attacker.example', 'Content-Type': 'text/xml' }, regFactu([alta({ num: 'H-2' }).xml]))).toBe(403);
+    expect(await cruda('/_sim/reset', { 'Content-Type': 'text/plain' })).toBe(415);
+    expect(await cruda('/_sim/faults', { 'Content-Type': 'text/plain' }, '{"type":"http","status":503}')).toBe(415);
+  });
+});
+
+describe('revisión: límites', () => {
+  test('cuerpo de más de 8 MB -> 413 (no ECONNRESET)', async () => {
+    const r = await soap('x'.repeat(9 * 1024 * 1024));
+    expect(r.status).toBe(413);
+  });
+
+  test('una consulta no consume un error inyectado', async () => {
+    await fallo({ type: 'error', code: 1100 });
+    expect((await soap(ejemplo('consulta.xml'))).status).toBe(200);
+    expect(await (await soap(regFactu([alta({ num: 'E-1' }).xml]))).text()).toContain('<sfR:CodigoErrorRegistro>1100</sfR:CodigoErrorRegistro>');
   });
 });

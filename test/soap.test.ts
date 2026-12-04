@@ -8,7 +8,8 @@ let store: Store;
 beforeEach(() => { store = new Store(); });
 
 async function enviar(xml: string, forzar?: number) {
-  const r = await procesarSoap(xml, store, { tiempoEspera: 60, forzar });
+  const r = await procesarSoap(xml, store, { tiempoEspera: 60, forzar: () => forzar });
+  if (r.status === 200) await esperarXsdValido(r.body); // toda respuesta 200 debe validar contra los XSD de respuesta
   const doc = parsear(r.body);
   const resp = nodo(doc, 'Envelope/Body/RespuestaRegFactuSistemaFacturacion');
   const lineas = ([] as Nodo[]).concat((resp?.RespuestaLinea as Nodo | Nodo[] | undefined) ?? []);
@@ -195,7 +196,85 @@ describe('error forzado', () => {
   });
 
   test('código de envío forzado devuelve SOAP Fault', async () => {
-    const r = await procesarSoap(regFactu([alta({ num: 'F-2' }).xml]), store, { tiempoEspera: 60, forzar: 4104 });
+    const r = await procesarSoap(regFactu([alta({ num: 'F-2' }).xml]), store, { tiempoEspera: 60, forzar: () => 4104 });
     expect(r.body).toContain('Codigo[4104]');
+  });
+});
+
+describe('revisión: errores sintácticos por registro (Validaciones §3.1 punto 2)', () => {
+  test('un valor que no cumple el XSD rechaza solo ese registro con 1100 y el nombre del campo', async () => {
+    const r = await enviar(regFactu([alta({ num: 'V-1' }).xml, alta({ num: 'V-2', importe: '121.001' }).xml]));
+    expect(r.status).toBe(200);
+    expect(r.estados).toEqual(['Correcto', 'Incorrecto']);
+    expect(r.codigos).toEqual([undefined, '1100']);
+    expect(txt(r.lineas[1], 'DescripcionErrorRegistro')).toBe('Valor o tipo incorrecto del campo: ImporteTotal');
+    expect(txt(r.resp, 'EstadoEnvio')).toBe('ParcialmenteCorrecto');
+    expect(store.datos.registros[`${NIF}|V-1|01-12-2026`]).toBeDefined();
+    expect(store.datos.registros[`${NIF}|V-2|01-12-2026`]).toBeUndefined();
+  });
+
+  test('un valor incorrecto en la Cabecera sigue rechazando el envío completo (4102)', async () => {
+    const r = await procesarSoap(regFactu([alta({ num: 'V-3' }).xml]).replace('<sum1:NIF>89890001K</sum1:NIF></sum1:ObligadoEmision>', '<sum1:NIF>8989</sum1:NIF></sum1:ObligadoEmision>'), store, { tiempoEspera: 60 });
+    expect(r.status).toBe(500);
+    expect(r.body).toContain('Codigo[4102]');
+  });
+});
+
+describe('revisión: XML hostil o con referencias de carácter', () => {
+  test('DOCTYPE -> 4103 (también si el sobre es válido)', async () => {
+    const env = regFactu([alta({ num: 'D-1' }).xml]).replace('<?xml version="1.0" encoding="UTF-8"?>', '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE x SYSTEM "http://example.invalid/x.dtd">');
+    const r = await procesarSoap(env, store, { tiempoEspera: 60 });
+    expect(r.status).toBe(500);
+    expect(r.body).toContain('Codigo[4103]');
+    const bomba = '<?xml version="1.0"?><!DOCTYPE l [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;">]><l>&b;</l>';
+    expect((await procesarSoap(bomba, store, { tiempoEspera: 60 })).body).toContain('Codigo[4103]');
+  });
+
+  test('carácter de control -> 4103', async () => {
+    const r = await procesarSoap(regFactu([alta({ num: 'C\u0001' }).xml]), store, { tiempoEspera: 60 });
+    expect(r.body).toContain('Codigo[4103]');
+  });
+
+  test('referencias numéricas de carácter se decodifican antes de calcular la huella', async () => {
+    const xml = alta({ num: 'N-1 A' }).xml.replace('<sum1:NumSerieFactura>N-1 A<', '<sum1:NumSerieFactura>N&#45;1&#x20;A<');
+    const r = await enviar(regFactu([xml]));
+    expect(r.estados).toEqual(['Correcto']);
+    expect(store.datos.registros[`${NIF}|N-1 A|01-12-2026`]).toBeDefined();
+  });
+});
+
+describe('revisión: 2007 solo con registros aceptados', () => {
+  test('un primer registro rechazado no provoca 2007 en el siguiente PrimerRegistro=S', async () => {
+    expect((await enviar(regFactu([alta({ num: 'P-1' }).xml]), 1100)).estados).toEqual(['Incorrecto']);
+    const r = await enviar(regFactu([alta({ num: 'P-2' }).xml]));
+    expect(r.estados).toEqual(['Correcto']);
+  });
+});
+
+describe('revisión: validaciones baratas con condición publicada', () => {
+  const tras = (xml: string, extra: string) => xml.replace('</sum1:DescripcionOperacion>', `</sum1:DescripcionOperacion>${extra}`);
+  const tercero = (nif: string) => `<sum1:Tercero><sum1:NombreRazon>Tercero SL</sum1:NombreRazon><sum1:NIF>${nif}</sum1:NIF></sum1:Tercero>`;
+  test.each([
+    ['1138', tras(alta({ num: 'L-1' }).xml, '<sum1:Macrodato>S</sum1:Macrodato>')],
+    ['1139', alta({ num: 'L-2', importe: '100000000.00' }).xml],
+    ['1150', alta({ num: 'L-3', tipo: 'F2' }).xml.replace('<sum1:BaseImponibleOimporteNoSujeto>100.00<', '<sum1:BaseImponibleOimporteNoSujeto>3000.00<')],
+    ['1155', tras(alta({ num: 'L-4' }).xml, tercero('B00000034'))],
+    ['1159', tras(alta({ num: 'L-5' }).xml, `<sum1:EmitidaPorTerceroODestinatario>D</sum1:EmitidaPorTerceroODestinatario>${tercero('B00000034')}`)],
+    ['1186', tras(alta({ num: 'L-6' }).xml, '<sum1:EmitidaPorTerceroODestinatario>T</sum1:EmitidaPorTerceroODestinatario>')],
+    ['1158', tras(alta({ num: 'L-7', tipo: 'F2' }).xml, '<sum1:EmitidaPorTerceroODestinatario>D</sum1:EmitidaPorTerceroODestinatario>')],
+    ['1188', tras(alta({ num: 'L-8' }).xml, `<sum1:EmitidaPorTerceroODestinatario>T</sum1:EmitidaPorTerceroODestinatario>${tercero(NIF)}`)],
+    ['1185', tras(alta({ num: 'L-9' }).xml, '<sum1:FacturaSinIdentifDestinatarioArt61d>S</sum1:FacturaSinIdentifDestinatarioArt61d>')],
+    ['1183', tras(alta({ num: 'L-10', tipo: 'F2' }).xml, '<sum1:FacturaSimplificadaArt7273>S</sum1:FacturaSimplificadaArt7273>')],
+  ])('%s', async (codigo, xml) => {
+    const r = await enviar(regFactu([xml]));
+    expect(r.codigos).toEqual([codigo]);
+    expect(r.estados).toEqual(['Incorrecto']);
+  });
+
+  test('F2 hasta 3.000 € + 10 € de margen se admite; con acuerdo de facturación no se comprueba', async () => {
+    const f2 = (num: string, base: string) => alta({ num, tipo: 'F2' }).xml.replace('<sum1:BaseImponibleOimporteNoSujeto>100.00<', `<sum1:BaseImponibleOimporteNoSujeto>${base}<`);
+    expect((await enviar(regFactu([f2('L-11', '2989.00')]))).estados).not.toContain('Incorrecto');
+    const acuerdo = f2('L-12', '5000.00').replace('</sum1:FechaHoraHusoGenRegistro>', '</sum1:FechaHoraHusoGenRegistro><sum1:NumRegistroAcuerdoFacturacion>ACU1</sum1:NumRegistroAcuerdoFacturacion>');
+    expect((await enviar(regFactu([acuerdo]))).codigos).not.toContain('1150');
   });
 });

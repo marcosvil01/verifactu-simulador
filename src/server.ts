@@ -9,7 +9,8 @@ import { fault } from './xml.js';
 export const RUTA_SOAP = '/wlpl/TIKE-CONT/ws/SistemaFacturacion/VerifactuSOAP';
 /** Misma ruta que el servicio de cotejo de QR de la AEAT. */
 export const RUTA_QR = '/wlpl/TIKE-CONT/ValidarQR';
-const LIMITE_CUERPO = 20 * 1024 * 1024;
+const LIMITE_CUERPO = 8 * 1024 * 1024; // 1000 registros ocupan unos 3-4 MB
+const HOSTS_LOCALES = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 export type Fallo =
   | { type: 'error'; code: number; count: number }
@@ -24,10 +25,11 @@ export function crearServidor(opts: OpcionesServidor = {}): Server & { store: St
   const tiempoEspera = opts.tiempoEspera ?? 60;
   const fallos: Fallo[] = [];
 
-  /** Consume el primer fallo pendiente (cada uno se aplica a las N siguientes peticiones SOAP). */
-  function tomarFallo(): Fallo | undefined {
+  /** Consume el primer fallo pendiente si cumple la condición (cada uno vale para N peticiones SOAP). */
+  function tomarFallo(cumple: (f: Fallo) => boolean): Fallo | undefined {
     const f = fallos[0];
-    if (f && --f.count <= 0) fallos.shift();
+    if (!f || !cumple(f)) return undefined;
+    if (--f.count <= 0) fallos.shift();
     return f;
   }
 
@@ -39,15 +41,23 @@ export function crearServidor(opts: OpcionesServidor = {}): Server & { store: St
     const xml = (status: number, body: string) => enviar(status, 'text/xml; charset=UTF-8', body);
     const json = (status: number, body: unknown) => enviar(status, 'application/json; charset=utf-8', JSON.stringify(body, null, 2));
 
+    // DNS rebinding: escuchando en loopback solo se aceptan nombres locales. CSRF: Origin, si llega, debe ser el propio.
+    const host = (req.headers.host ?? '').toLowerCase();
+    const nombre = host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.split(':')[0];
+    const loopback = /^(127\.|::1$|::ffff:127\.)/.test(req.socket.localAddress ?? '');
+    if (loopback && !HOSTS_LOCALES.has(nombre)) return enviar(403, 'text/plain; charset=utf-8', 'Host no permitido');
+    if (req.headers.origin !== undefined && origenDe(req.headers.origin) !== host) return enviar(403, 'text/plain; charset=utf-8', 'Origin no permitido');
+
     if (url.pathname === RUTA_SOAP) {
       if (req.method !== 'POST') return xml(500, fault('env:Client', `Codigo[4135].${err(4135).texto}`));
       const cuerpo = await leerCuerpo(req);
-      if (cuerpo === null) return enviar(413, 'text/plain; charset=utf-8', 'Petición demasiado grande');
-      const f = tomarFallo();
+      if (cuerpo === null) return demasiadoGrande(res);
+      const f = tomarFallo((x) => x.type !== 'error'); // los 'error' solo los consume RegFactu
       if (f?.type === 'delay') await new Promise((r) => setTimeout(r, f.ms));
       if (f?.type === 'http') return enviar(f.status, 'text/plain; charset=utf-8', `Error HTTP ${f.status} simulado`);
       if (f?.type === 'soap-fault') return xml(500, fault('env:Server', f.faultstring ?? 'Error técnico simulado'));
-      const r = await procesarSoap(cuerpo, store, { tiempoEspera, forzar: f?.type === 'error' ? f.code : undefined });
+      const forzar = () => { const e = tomarFallo((x) => x.type === 'error'); return e?.type === 'error' ? e.code : undefined; };
+      const r = await procesarSoap(cuerpo, store, { tiempoEspera, forzar });
       return xml(r.status, r.body);
     }
 
@@ -57,6 +67,10 @@ export function crearServidor(opts: OpcionesServidor = {}): Server & { store: St
     }
 
     // --- Administración del simulador (no existe en la AEAT) ---
+    // Exigir JSON obliga al navegador a hacer preflight CORS, que este servidor nunca concede.
+    if (url.pathname.startsWith('/_sim/') && req.method === 'POST' && !/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
+      return enviar(415, 'text/plain; charset=utf-8', 'Content-Type debe ser application/json');
+    }
     if (url.pathname === '/_sim/records' && req.method === 'GET') return json(200, Object.values(store.datos.registros));
     if (url.pathname === '/_sim/reset' && req.method === 'POST') {
       store.reset();
@@ -67,7 +81,9 @@ export function crearServidor(opts: OpcionesServidor = {}): Server & { store: St
       if (req.method === 'GET') return json(200, fallos);
       if (req.method === 'DELETE') { fallos.length = 0; return json(200, { ok: true }); }
       if (req.method === 'POST') {
-        const f = validarFallo(await leerCuerpo(req));
+        const cuerpo = await leerCuerpo(req);
+        if (cuerpo === null) return demasiadoGrande(res);
+        const f = validarFallo(cuerpo);
         if (typeof f === 'string') return json(400, { error: f });
         fallos.push(f);
         return json(201, fallos);
@@ -87,15 +103,26 @@ export function crearServidor(opts: OpcionesServidor = {}): Server & { store: St
   return Object.assign(servidor, { store, fallos });
 }
 
+function origenDe(origin: string): string {
+  try { return new URL(origin).host; } catch { return ''; }
+}
+
+/** 413 con cierre de conexión. El cuerpo ya se ha leído (y descartado) para que el cliente reciba el 413 y no un reset. */
+function demasiadoGrande(res: ServerResponse): void {
+  res.writeHead(413, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' }).end('Petición demasiado grande');
+}
+
 function leerCuerpo(req: IncomingMessage): Promise<string | null> {
   return new Promise((resolve, reject) => {
     const trozos: Buffer[] = [];
     let total = 0;
     req.on('data', (c: Buffer) => {
       total += c.length;
-      if (total > LIMITE_CUERPO) { resolve(null); req.destroy(); } else trozos.push(c);
+      if (total <= LIMITE_CUERPO) trozos.push(c);
+      else trozos.length = 0;
+      if (total > 4 * LIMITE_CUERPO) { req.destroy(); resolve(null); } // no drenar sin fin
     });
-    req.on('end', () => resolve(Buffer.concat(trozos).toString('utf8')));
+    req.on('end', () => resolve(total > LIMITE_CUERPO ? null : Buffer.concat(trozos).toString('utf8')));
     req.on('error', reject);
   });
 }

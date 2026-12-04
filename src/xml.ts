@@ -29,13 +29,56 @@ export interface ResultadoXsd { valido: boolean; errores: string[] }
 
 /** Valida un sobre SOAP completo: el hijo de Body debe ser un elemento global de los XSD de la AEAT. */
 export async function validarSobre(xml: string): Promise<ResultadoXsd> {
-  const r = await validateXML({
-    xml: [{ fileName: 'peticion.xml', contents: xml }],
-    schema: [ESQUEMAS.principal],
-    preload: ESQUEMAS.preload,
-    maxMemoryPages: 1024,
-  });
+  const r = await validar([{ fileName: 'peticion.xml', contents: xml }]);
   return { valido: r.valid, errores: r.errors.map((e) => e.message) };
+}
+
+// Cada validación arranca un worker de xmllint: se limita cuántas corren a la vez.
+const MAX_VALIDACIONES = 4;
+let activas = 0;
+const esperando: (() => void)[] = [];
+async function validar(xml: { fileName: string; contents: string }[]) {
+  if (activas >= MAX_VALIDACIONES) await new Promise<void>((r) => esperando.push(r)); else activas++;
+  try {
+    return await validateXML({ xml, schema: [ESQUEMAS.principal], preload: ESQUEMAS.preload, maxMemoryPages: 1024 });
+  } finally {
+    const siguiente = esperando.shift();
+    if (siguiente) siguiente(); else activas--; // el hueco pasa directamente al siguiente en espera
+  }
+}
+
+const RE_REGISTRO = /<(?:[\w.-]+:)?RegistroFactura\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?RegistroFactura\s*>/g;
+// RegistroFactura mínimo y válido, para comprobar el resto del sobre (Cabecera) por separado.
+const SONDA = `<lr:RegistroFactura xmlns:lr="${BASE}SuministroLR.xsd" xmlns:sf="${BASE}SuministroInformacion.xsd"><sf:RegistroAnulacion><sf:IDVersion>1.0</sf:IDVersion>`
+  + '<sf:IDFactura><sf:IDEmisorFacturaAnulada>A00000000</sf:IDEmisorFacturaAnulada><sf:NumSerieFacturaAnulada>X</sf:NumSerieFacturaAnulada><sf:FechaExpedicionFacturaAnulada>01-01-2025</sf:FechaExpedicionFacturaAnulada></sf:IDFactura>'
+  + '<sf:Encadenamiento><sf:PrimerRegistro>S</sf:PrimerRegistro></sf:Encadenamiento><sf:SistemaInformatico><sf:NombreRazon>X</sf:NombreRazon><sf:NIF>A00000000</sf:NIF>'
+  + '<sf:NombreSistemaInformatico>X</sf:NombreSistemaInformatico><sf:IdSistemaInformatico>XX</sf:IdSistemaInformatico><sf:Version>1</sf:Version><sf:NumeroInstalacion>1</sf:NumeroInstalacion>'
+  + '<sf:TipoUsoPosibleSoloVerifactu>S</sf:TipoUsoPosibleSoloVerifactu><sf:TipoUsoPosibleMultiOT>N</sf:TipoUsoPosibleMultiOT><sf:IndicadorMultiplesOT>N</sf:IndicadorMultiplesOT></sf:SistemaInformatico>'
+  + '<sf:FechaHoraHusoGenRegistro>2025-01-01T00:00:00+01:00</sf:FechaHoraHusoGenRegistro><sf:TipoHuella>01</sf:TipoHuella><sf:Huella>X</sf:Huella></sf:RegistroAnulacion></lr:RegistroFactura>';
+
+/**
+ * Validaciones y errores §3.1: un error sintáctico dentro de un registro rechaza solo ese registro.
+ * Valida la Cabecera (con una sonda) y cada RegistroFactura en su propio sobre, en una sola llamada.
+ * Devuelve índice -> campo de los registros con valores incorrectos, o null si hay algún error
+ * estructural (falta o sobra un elemento), en la Cabecera o no reconocido: entonces se rechaza el envío.
+ */
+export async function camposIncorrectosPorRegistro(xml: string): Promise<Map<number, string> | null> {
+  const bloques = [...xml.matchAll(RE_REGISTRO)];
+  if (bloques.length === 0 || bloques.length > 1000) return null;
+  const ini = bloques[0].index, ult = bloques[bloques.length - 1], fin = ult.index + ult[0].length;
+  const con = (registro: string) => xml.slice(0, ini) + registro + xml.slice(fin);
+  const r = await validar([
+    { fileName: 'cabecera.xml', contents: con(SONDA) },
+    ...bloques.map((b, i) => ({ fileName: `r${i}.xml`, contents: con(b[0]) })),
+  ]);
+  const campos = new Map<number, string>();
+  for (const e of r.errors) {
+    const i = /^r(\d+)\.xml$/.exec(e.loc?.fileName ?? '');
+    const campo = /^Schemas validity error : Element '(?:\{[^}]*\})?([^']+)': (?:\[facet |'.*' is not a valid value)/.exec(e.message);
+    if (!i || !campo) return null;
+    if (!campos.has(Number(i[1]))) campos.set(Number(i[1]), campo[1]);
+  }
+  return campos.size ? campos : null;
 }
 
 // --- Lectura ---------------------------------------------------------------------------------
@@ -46,6 +89,7 @@ const parser = new XMLParser({
   removeNSPrefix: true,
   ignoreAttributes: true,
   parseTagValue: false, // los importes se quedan como texto: "123.10" no debe convertirse en 123.1
+  htmlEntities: true, // decodifica &#45; / &#x2D; (las DOCTYPE se rechazan antes de llegar aquí)
   isArray: (nombre) => LISTAS.has(nombre),
 });
 
