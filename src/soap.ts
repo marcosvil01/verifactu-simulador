@@ -1,0 +1,316 @@
+import { randomBytes } from 'node:crypto';
+import { err, type ErrorAeat } from './errores.js';
+import { camposAnulacion, cadenaHuella, camposAlta, huella, huellaAltaValida, type DatosAlta } from './hash.js';
+import { claveFactura, type EstadoGuardado, type Registro, type Store } from './store.js';
+import { bienFormado, el, fault, NS, nodo, parsear, serializar, sobre, txt, validarSobre, type Nodo } from './xml.js';
+
+export interface Respuesta { status: number; body: string }
+export interface OpcionesSoap { tiempoEspera: number; forzar?: number }
+
+const faultAeat = (e: ErrorAeat, detalle = '') =>
+  ({ status: 500, body: fault('env:Client', `Codigo[${e.codigo}].${e.texto}${detalle ? ` ${detalle}` : ''}`) });
+
+/** Fecha y hora actual en el huso de los servidores de la AEAT (Europe/Madrid). */
+export function ahoraMadrid(d = new Date()): { iso: string; ymd: string } {
+  const partes = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'longOffset',
+  }).formatToParts(d);
+  const p = Object.fromEntries(partes.map((x) => [x.type, x.value]));
+  const offset = p.timeZoneName.replace('GMT', '') || '+00:00';
+  return { iso: `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}${offset}`, ymd: `${p.year}${p.month}${p.day}` };
+}
+
+/** "dd-mm-aaaa" -> "aaaammdd", o null si la fecha no existe (31-02-2025). */
+function ymd(fecha: string): string | null {
+  const [d, m, a] = fecha.split('-').map(Number);
+  const f = new Date(Date.UTC(a, m - 1, d));
+  return f.getUTCDate() === d && f.getUTCMonth() === m - 1 ? fecha.slice(6) + fecha.slice(3, 5) + fecha.slice(0, 2) : null;
+}
+
+const csv = () => [...randomBytes(16)].map((b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'[b % 36]).join('');
+const centimos = (v: string | undefined) => Math.round(Number(v ?? 0) * 100);
+const recortar = (s: string | undefined, n: number) => (s && s.length > n ? s.slice(0, n) : s);
+
+// --- Entrada ---------------------------------------------------------------------------------
+
+export async function procesarSoap(xml: string, store: Store, opts: OpcionesSoap): Promise<Respuesta> {
+  if (!xml.trim()) return faultAeat(err(4138));
+  const wf = bienFormado(xml);
+  if (wf !== true) return faultAeat(err(4103), wf);
+  const xsd = await validarSobre(xml);
+  if (!xsd.valido) return faultAeat(err(4102), xsd.errores.slice(0, 3).join(' | '));
+
+  const forzado = opts.forzar === undefined ? undefined : err(opts.forzar);
+  if (forzado?.categoria === 'envio') return faultAeat(forzado);
+
+  const body = nodo(parsear(xml), 'Envelope/Body') ?? {};
+  if (body.RegFactuSistemaFacturacion) return registrar(body.RegFactuSistemaFacturacion as Nodo, store, opts.tiempoEspera, forzado);
+  if (body.ConsultaFactuSistemaFacturacion) return consultar(body.ConsultaFactuSistemaFacturacion as Nodo, store);
+  return { status: 500, body: fault('env:Client', 'Operación no soportada por este servicio') };
+}
+
+// --- RegFactuSistemaFacturacion --------------------------------------------------------------
+
+interface Linea {
+  id: { IDEmisorFactura: string; NumSerieFactura: string; FechaExpedicionFactura: string };
+  op: { TipoOperacion: 'Alta' | 'Anulacion'; Subsanacion?: string; RechazoPrevio?: string; SinRegistroPrevio?: string };
+  refExterna?: string;
+  estado: 'Correcto' | 'AceptadoConErrores' | 'Incorrecto';
+  error?: ErrorAeat;
+  detalle?: string;
+  duplicado?: Registro;
+}
+
+interface Contexto { store: Store; nif: string; hoy: string; csv: string; idPeticion: string; nifPresentador: string; ts: string }
+
+function registrar(peticion: Nodo, store: Store, tiempoEspera: number, forzado?: ErrorAeat): Respuesta {
+  const cab = peticion.Cabecera as Nodo;
+  if (nodo(cab, 'RemisionRequerimiento')) return faultAeat(err(4126));
+  const ahora = ahoraMadrid();
+  const nif = txt(cab, 'ObligadoEmision/NIF')!;
+  const ctx: Contexto = {
+    store, nif, hoy: ahora.ymd, csv: csv(), ts: ahora.iso,
+    idPeticion: `${Date.now()}${String(store.siguiente()).padStart(6, '0')}`,
+    nifPresentador: txt(cab, 'Representante/NIF') ?? nif,
+  };
+
+  const lineas = (peticion.RegistroFactura as Nodo[]).map((rf) => {
+    const alta = nodo(rf, 'RegistroAlta');
+    const { linea, aplicar } = alta ? evaluarAlta(alta, ctx) : evaluarAnulacion(nodo(rf, 'RegistroAnulacion')!, ctx);
+    if (forzado?.categoria === 'rechazo') Object.assign(linea, { estado: 'Incorrecto', error: forzado, detalle: undefined, duplicado: undefined });
+    else if (forzado?.categoria === 'aviso' && linea.estado !== 'Incorrecto') Object.assign(linea, { estado: 'AceptadoConErrores', error: forzado, detalle: undefined });
+    if (linea.estado !== 'Incorrecto') aplicar(linea);
+    return linea;
+  });
+  store.guardar();
+
+  const estados = new Set(lineas.map((l) => l.estado));
+  const estadoEnvio = estados.size === 1 && estados.has('Correcto') ? 'Correcto'
+    : estados.size === 1 && estados.has('Incorrecto') ? 'Incorrecto' : 'ParcialmenteCorrecto';
+  const cuerpo = `<sfR:RespuestaRegFactuSistemaFacturacion xmlns:sfR="${NS.sfR}" xmlns:sf="${NS.sf}">`
+    + (estadoEnvio === 'Incorrecto' ? '' : el('sfR', 'CSV', ctx.csv))
+    + `<sfR:DatosPresentacion>${el('sf', 'NIFPresentador', ctx.nifPresentador)}${el('sf', 'TimestampPresentacion', ctx.ts)}</sfR:DatosPresentacion>`
+    + serializar('Cabecera', cab, 'sfR', () => 'sf')
+    + el('sfR', 'TiempoEsperaEnvio', String(tiempoEspera))
+    + el('sfR', 'EstadoEnvio', estadoEnvio)
+    + lineas.map(lineaXml).join('')
+    + '</sfR:RespuestaRegFactuSistemaFacturacion>';
+  return { status: 200, body: sobre(cuerpo) };
+}
+
+const ESTADO_DUPLICADO: Record<EstadoGuardado, string> = { Correcto: 'Correcta', AceptadoConErrores: 'AceptadaConErrores', Anulado: 'Anulada' };
+
+function lineaXml(l: Linea): string {
+  const dup = l.duplicado;
+  return '<sfR:RespuestaLinea>'
+    + `<sfR:IDFactura>${el('sf', 'IDEmisorFactura', l.id.IDEmisorFactura)}${el('sf', 'NumSerieFactura', l.id.NumSerieFactura)}${el('sf', 'FechaExpedicionFactura', l.id.FechaExpedicionFactura)}</sfR:IDFactura>`
+    + `<sfR:Operacion>${el('sf', 'TipoOperacion', l.op.TipoOperacion)}${el('sf', 'Subsanacion', l.op.Subsanacion)}${el('sf', 'RechazoPrevio', l.op.RechazoPrevio)}${el('sf', 'SinRegistroPrevio', l.op.SinRegistroPrevio)}</sfR:Operacion>`
+    + el('sfR', 'RefExterna', l.refExterna)
+    + el('sfR', 'EstadoRegistro', l.estado)
+    + (l.error ? el('sfR', 'CodigoErrorRegistro', String(l.error.codigo)) + el('sfR', 'DescripcionErrorRegistro', recortar(l.error.texto + (l.detalle ? ` ${l.detalle}` : ''), 1500)) : '')
+    + (dup ? '<sfR:RegistroDuplicado>'
+      + el('sf', 'IdPeticionRegistroDuplicado', dup.idPeticion)
+      + el('sf', 'EstadoRegistroDuplicado', ESTADO_DUPLICADO[dup.estado])
+      + el('sf', 'CodigoErrorRegistro', dup.codigoError?.toString())
+      + el('sf', 'DescripcionErrorRegistro', recortar(dup.descripcionError, 500))
+      + '</sfR:RegistroDuplicado>' : '')
+    + '</sfR:RespuestaLinea>';
+}
+
+type Evaluacion = { linea: Linea; aplicar: (l: Linea) => void };
+type Aviso = { codigo: number; detalle?: string };
+
+/** Clave de la cadena: NIF obligado + productor + IdSistemaInformatico + NumeroInstalacion. */
+function claveCadena(reg: Nodo, nif: string): string {
+  const si = nodo(reg, 'SistemaInformatico');
+  return [nif, txt(si, 'NIF') ?? txt(si, 'IDOtro/ID'), txt(si, 'IdSistemaInformatico'), txt(si, 'NumeroInstalacion')].join('|');
+}
+
+/**
+ * Avisos de encadenamiento (2007, 2002, 2003, 2008) y actualización del último eslabón recibido.
+ * Cuenta todo registro que llega a validación de negocio, también los rechazados: siguen en la cadena del SIF.
+ */
+function avisosCadena(reg: Nodo, ctx: Contexto, propio: Linea['id'], huellaPropia: string): Aviso[] {
+  const clave = claveCadena(reg, ctx.nif);
+  const cadena = ctx.store.datos.cadenas[clave];
+  if (cadena?.huellas.includes(huellaPropia)) return []; // reenvío de un registro ya recibido: no es un eslabón nuevo
+  const previo = cadena?.ultimo;
+  ctx.store.datos.cadenas[clave] = { ultimo: { ...propio, Huella: huellaPropia }, huellas: [...(cadena?.huellas ?? []), huellaPropia] };
+  const avisos: Aviso[] = [];
+  if (txt(reg, 'Encadenamiento/PrimerRegistro') === 'S' && previo) avisos.push({ codigo: 2007 });
+  const ant = nodo(reg, 'Encadenamiento/RegistroAnterior');
+  if (!ant) return avisos;
+  const h = txt(ant, 'Huella') ?? '';
+  if (h.length !== 64) avisos.push({ codigo: 2002 });
+  else if (!/^[0-9A-F]{64}$/.test(h)) avisos.push({ codigo: 2003 });
+  else if (h === huellaPropia) avisos.push({ codigo: 2008 });
+  else if (previo && (previo.Huella !== h || previo.IDEmisorFactura !== txt(ant, 'IDEmisorFactura')
+    || previo.NumSerieFactura !== txt(ant, 'NumSerieFactura') || previo.FechaExpedicionFactura !== txt(ant, 'FechaExpedicionFactura'))) {
+    // shortcut: la AEAT no publica un código para "RegistroAnterior no es el último registro"; se simula con 2003.
+    avisos.push({ codigo: 2003, detalle: `[simulador] RegistroAnterior no coincide con el último registro recibido de este SIF: IDEmisorFactura=${previo.IDEmisorFactura}, NumSerieFactura=${previo.NumSerieFactura}, FechaExpedicionFactura=${previo.FechaExpedicionFactura}, Huella=${previo.Huella}` });
+  }
+  return avisos;
+}
+
+function resultado(linea: Linea, rechazo: number | undefined, avisos: Aviso[]): Linea {
+  if (rechazo !== undefined) return { ...linea, estado: 'Incorrecto', error: err(rechazo) };
+  const a = avisos[0];
+  return a ? { ...linea, estado: 'AceptadoConErrores', error: err(a.codigo), detalle: a.detalle } : { ...linea, estado: 'Correcto' };
+}
+
+function evaluarAlta(alta: Nodo, ctx: Contexto): Evaluacion {
+  const id = {
+    IDEmisorFactura: txt(alta, 'IDFactura/IDEmisorFactura')!,
+    NumSerieFactura: txt(alta, 'IDFactura/NumSerieFactura')!,
+    FechaExpedicionFactura: txt(alta, 'IDFactura/FechaExpedicionFactura')!,
+  };
+  const subs = txt(alta, 'Subsanacion'), rp = txt(alta, 'RechazoPrevio');
+  const base: Linea = { id, op: { TipoOperacion: 'Alta', Subsanacion: subs, RechazoPrevio: rp }, refExterna: txt(alta, 'RefExterna'), estado: 'Correcto' };
+  const clave = claveFactura(id.IDEmisorFactura, id.NumSerieFactura, id.FechaExpedicionFactura);
+  const previo = ctx.store.datos.registros[clave];
+  const declarada = txt(alta, 'Huella') ?? '';
+  const datos: DatosAlta = {
+    ...id, TipoFactura: txt(alta, 'TipoFactura')!, CuotaTotal: txt(alta, 'CuotaTotal')!, ImporteTotal: txt(alta, 'ImporteTotal')!,
+    HuellaAnterior: txt(alta, 'Encadenamiento/RegistroAnterior/Huella'), FechaHoraHusoGenRegistro: txt(alta, 'FechaHoraHusoGenRegistro')!,
+  };
+
+  // Rechazos (Validaciones y errores §3.1.3 y anexo 6.1)
+  const tipo = datos.TipoFactura, esR = tipo.startsWith('R'), tr = txt(alta, 'TipoRectificativa');
+  const fecha = ymd(id.FechaExpedicionFactura);
+  const subsanacion = subs === 'S' && rp !== 'X'; // alta de subsanación: el registro debe existir
+  const rechazo =
+    id.IDEmisorFactura !== ctx.nif ? 1108
+    : /[^\x20-\x7E]|["'<>=]/.test(id.NumSerieFactura) ? 1130
+    : !fecha ? 1105
+    : fecha > ctx.hoy ? 1112
+    : fecha < '20241028' ? 1152
+    : esR && !tr ? 1114
+    : !esR && tr ? 1115
+    : nodo(alta, 'FacturasSustituidas') && tipo !== 'F3' ? 1116
+    : !esR && nodo(alta, 'FacturasRectificadas') ? 1117
+    : tr === 'S' && !nodo(alta, 'ImporteRectificacion') ? 1118
+    : tr !== 'S' && nodo(alta, 'ImporteRectificacion') ? 1119
+    : ['F2', 'R5'].includes(tipo) && nodo(alta, 'Destinatarios') ? 1190
+    : !['F2', 'R5'].includes(tipo) && !nodo(alta, 'Destinatarios') ? 1189
+    : rp === 'X' && subs !== 'S' ? 1153
+    : rp === 'S' && subs !== 'S' ? 1161
+    : !subsanacion && previo ? 3000
+    : subsanacion && !previo ? 3002
+    : undefined;
+
+  // Avisos (errores admisibles, §4.3.1): se registran como AceptadoConErrores
+  const avisos: Aviso[] = [];
+  if (!huellaAltaValida(datos, declarada)) {
+    avisos.push({ codigo: 2000, detalle: `[simulador] Huella esperada ${huella(camposAlta(datos))} para la cadena: ${cadenaHuella(camposAlta(datos))}` });
+  }
+  const detalles = (nodo(alta, 'Desglose')?.DetalleDesglose ?? []) as Nodo[];
+  if (!detalles.some((d) => ['03', '05', '06', '08', '09'].includes(txt(d, 'ClaveRegimen') ?? ''))) {
+    const cuotas = detalles.reduce((s, d) => s + centimos(txt(d, 'CuotaRepercutida')) + centimos(txt(d, 'CuotaRecargoEquivalencia')), 0);
+    const bases = detalles.reduce((s, d) => s + centimos(txt(d, 'BaseImponibleOimporteNoSujeto')), 0);
+    if (Math.abs(centimos(datos.ImporteTotal) - (bases + cuotas)) > 1000) avisos.push({ codigo: 2005 });
+    if (Math.abs(centimos(datos.CuotaTotal) - cuotas) > 1000) avisos.push({ codigo: 2006 });
+  }
+  avisos.push(...avisosCadena(alta, ctx, id, declarada));
+
+  const linea = resultado(base, rechazo, avisos);
+  if (rechazo === 3000) linea.duplicado = previo;
+  return {
+    linea,
+    aplicar: (l) => {
+      ctx.store.datos.registros[clave] = {
+        ...id, estado: l.estado === 'Correcto' ? 'Correcto' : 'AceptadoConErrores',
+        codigoError: l.error?.codigo, descripcionError: l.error?.texto,
+        alta, importeTotal: datos.ImporteTotal,
+        csv: ctx.csv, idPeticion: ctx.idPeticion, nifPresentador: ctx.nifPresentador, timestamp: ctx.ts,
+      };
+    },
+  };
+}
+
+function evaluarAnulacion(an: Nodo, ctx: Contexto): Evaluacion {
+  const id = {
+    IDEmisorFactura: txt(an, 'IDFactura/IDEmisorFacturaAnulada')!,
+    NumSerieFactura: txt(an, 'IDFactura/NumSerieFacturaAnulada')!,
+    FechaExpedicionFactura: txt(an, 'IDFactura/FechaExpedicionFacturaAnulada')!,
+  };
+  const srp = txt(an, 'SinRegistroPrevio');
+  const base: Linea = { id, op: { TipoOperacion: 'Anulacion', RechazoPrevio: txt(an, 'RechazoPrevio'), SinRegistroPrevio: srp }, refExterna: txt(an, 'RefExterna'), estado: 'Correcto' };
+  const clave = claveFactura(id.IDEmisorFactura, id.NumSerieFactura, id.FechaExpedicionFactura);
+  const previo = ctx.store.datos.registros[clave];
+  const declarada = txt(an, 'Huella') ?? '';
+
+  // Anexo 6.2: anulación normal exige registro previo; "sin registro previo" exige que no exista.
+  const rechazo = id.IDEmisorFactura !== ctx.nif ? 1108 : srp === 'S' ? (previo ? 3000 : undefined) : previo ? undefined : 3002;
+
+  const avisos: Aviso[] = [];
+  const campos = camposAnulacion({
+    IDEmisorFacturaAnulada: id.IDEmisorFactura, NumSerieFacturaAnulada: id.NumSerieFactura, FechaExpedicionFacturaAnulada: id.FechaExpedicionFactura,
+    HuellaAnterior: txt(an, 'Encadenamiento/RegistroAnterior/Huella'), FechaHoraHusoGenRegistro: txt(an, 'FechaHoraHusoGenRegistro')!,
+  });
+  if (huella(campos) !== declarada) avisos.push({ codigo: 2000, detalle: `[simulador] Huella esperada ${huella(campos)} para la cadena: ${cadenaHuella(campos)}` });
+  avisos.push(...avisosCadena(an, ctx, id, declarada));
+
+  const linea = resultado(base, rechazo, avisos);
+  if (rechazo === 3000) linea.duplicado = previo;
+  return {
+    linea,
+    aplicar: (l) => {
+      ctx.store.datos.registros[clave] = {
+        ...id, ...previo, estado: 'Anulado',
+        codigoError: l.error?.codigo, descripcionError: l.error?.texto,
+        csv: ctx.csv, idPeticion: ctx.idPeticion, nifPresentador: ctx.nifPresentador, timestamp: ctx.ts,
+      };
+    },
+  };
+}
+
+// --- ConsultaFactuSistemaFacturacion ---------------------------------------------------------
+
+// Orden de RespuestaDatosRegistroFacturacionType (RespuestaConsultaLR.xsd).
+const ORDEN_DATOS = ['NombreRazonEmisor', 'RefExterna', 'Subsanacion', 'RechazoPrevio', 'SinRegistroPrevio', 'GeneradoPor', 'Generador',
+  'TipoFactura', 'TipoRectificativa', 'FacturasRectificadas', 'FacturasSustituidas', 'ImporteRectificacion', 'FechaOperacion',
+  'DescripcionOperacion', 'FacturaSimplificadaArt7273', 'FacturaSinIdentifDestinatarioArt61d', 'Macrodato', 'EmitidaPorTerceroODestinatario',
+  'Tercero', 'Destinatarios', 'Cupon', 'Desglose', 'CuotaTotal', 'ImporteTotal', 'Encadenamiento', 'SistemaInformatico',
+  'FechaHoraHusoGenRegistro', 'NumRegistroAcuerdoFacturacion', 'IdAcuerdoSistemaInformatico', 'TipoHuella', 'Huella'];
+// Hijos de tipos anónimos declarados en RespuestaConsultaLR.xsd: van en su espacio de nombres, no en sf.
+const HIJOS_LRRC = new Set(['PrimerRegistro', 'RegistroAnterior', 'IDFacturaRectificada', 'IDFacturaSustituida', 'IDDestinatario']);
+
+function consultar(c: Nodo, store: Store): Respuesta {
+  const nifObligado = txt(c, 'Cabecera/ObligadoEmision/NIF');
+  const nifDestinatario = txt(c, 'Cabecera/Destinatario/NIF');
+  const ejercicio = txt(c, 'FiltroConsulta/PeriodoImputacion/Ejercicio')!;
+  const periodo = txt(c, 'FiltroConsulta/PeriodoImputacion/Periodo')!;
+  const numSerie = txt(c, 'FiltroConsulta/NumSerieFactura');
+  const mostrarNombre = txt(c, 'DatosAdicionalesRespuesta/MostrarNombreRazonEmisor') === 'S';
+  const mostrarSistema = txt(c, 'DatosAdicionalesRespuesta/MostrarSistemaInformatico') === 'S';
+
+  const encontrados = Object.values(store.datos.registros).filter((r) =>
+    r.FechaExpedicionFactura.slice(6) === ejercicio && r.FechaExpedicionFactura.slice(3, 5) === periodo
+    && (numSerie === undefined || r.NumSerieFactura === numSerie)
+    && (nifObligado ? r.IDEmisorFactura === nifObligado
+      : ((nodo(r.alta, 'Destinatarios')?.IDDestinatario ?? []) as Nodo[]).some((d) => txt(d, 'NIF') === nifDestinatario)));
+
+  const prefijo = (hijo: string, prof: number) => (prof === 1 && HIJOS_LRRC.has(hijo) ? 'sfLRRC' : 'sf');
+  const registros = encontrados.map((r) => {
+    const datos = ORDEN_DATOS
+      .filter((k) => r.alta?.[k] !== undefined && (k !== 'NombreRazonEmisor' || mostrarNombre) && (k !== 'SistemaInformatico' || mostrarSistema))
+      .map((k) => serializar(k, r.alta![k], 'sfLRRC', prefijo)).join('');
+    return '<sfLRRC:RegistroRespuestaConsultaFactuSistemaFacturacion>'
+      + `<sfLRRC:IDFactura>${el('sf', 'IDEmisorFactura', r.IDEmisorFactura)}${el('sf', 'NumSerieFactura', r.NumSerieFactura)}${el('sf', 'FechaExpedicionFactura', r.FechaExpedicionFactura)}</sfLRRC:IDFactura>`
+      + `<sfLRRC:DatosRegistroFacturacion>${datos}</sfLRRC:DatosRegistroFacturacion>`
+      + `<sfLRRC:DatosPresentacion>${el('sf', 'NIFPresentador', r.nifPresentador)}${el('sf', 'TimestampPresentacion', r.timestamp)}${el('sf', 'IdPeticion', r.idPeticion)}</sfLRRC:DatosPresentacion>`
+      + `<sfLRRC:EstadoRegistro>${el('sfLRRC', 'TimestampUltimaModificacion', r.timestamp)}${el('sfLRRC', 'EstadoRegistro', r.estado)}`
+      + `${el('sfLRRC', 'CodigoErrorRegistro', r.codigoError?.toString())}${el('sfLRRC', 'DescripcionErrorRegistro', recortar(r.descripcionError, 500))}</sfLRRC:EstadoRegistro>`
+      + '</sfLRRC:RegistroRespuestaConsultaFactuSistemaFacturacion>';
+  });
+
+  const cuerpo = `<sfLRRC:RespuestaConsultaFactuSistemaFacturacion xmlns:sfLRRC="${NS.sfLRRC}" xmlns:sf="${NS.sf}">`
+    + serializar('Cabecera', c.Cabecera, 'sfLRRC', () => 'sf')
+    + `<sfLRRC:PeriodoImputacion>${el('sfLRRC', 'Ejercicio', ejercicio)}${el('sfLRRC', 'Periodo', periodo)}</sfLRRC:PeriodoImputacion>`
+    + el('sfLRRC', 'IndicadorPaginacion', 'N')
+    + el('sfLRRC', 'ResultadoConsulta', registros.length ? 'ConDatos' : 'SinDatos')
+    + registros.join('')
+    + '</sfLRRC:RespuestaConsultaFactuSistemaFacturacion>';
+  return { status: 200, body: sobre(cuerpo) };
+}
