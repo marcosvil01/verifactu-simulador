@@ -10,14 +10,17 @@ No es un producto de la AEAT ni está avalado por ella. Reproduce lo que dicen s
   `POST /wlpl/TIKE-CONT/ws/SistemaFacturacion/VerifactuSOAP`
   - `RegFactuSistemaFacturacion`: altas y anulaciones (hasta 1000 `RegistroFactura` por envío, el límite del XSD).
   - `ConsultaFactuSistemaFacturacion`: consulta de los registros guardados.
-- **Validación XSD** de cada petición con los esquemas oficiales. Si falla, devuelve un SOAP Fault `Codigo[4102]` (XML mal formado: `4103`; cuerpo vacío: `4138`).
+- **Validación XSD** de cada petición con los esquemas oficiales, como dice *Validaciones y errores* §3.1:
+  - Si un **valor** de un registro no cumple el XSD (por ejemplo `ImporteTotal=121.001`), solo ese registro sale `Incorrecto` con `1100` «Valor o tipo incorrecto del campo: ImporteTotal»; el resto se procesa.
+  - Si el error es **estructural** (falta o sobra un elemento), está en la `Cabecera` o hay más de 1000 registros, se rechaza el envío entero con SOAP Fault `Codigo[4102]`.
+  - XML mal formado o con `<!DOCTYPE`: `4103`. Cuerpo vacío: `4138`.
 - **Validaciones de negocio por registro**, con los códigos y textos de `errores.properties`:
 
   | Comprobación | Código | Resultado |
   |---|---|---|
   | Huella (SHA-256) que no coincide con la recalculada | 2000 | AceptadoConErrores |
   | `ImporteTotal` / `CuotaTotal` que no cuadran con el desglose (margen de 10 €) | 2005 / 2006 | AceptadoConErrores |
-  | `PrimerRegistro=S` habiendo ya registros de ese SIF y NIF | 2007 | AceptadoConErrores |
+  | `PrimerRegistro=S` habiendo ya registros **aceptados** de ese SIF y NIF (la cadena es **simulada**, ver abajo) | 2007 | AceptadoConErrores |
   | Huella del registro anterior: longitud / formato (64 hex en mayúsculas) | 2002 / 2003 | AceptadoConErrores |
   | Huella anterior igual a la propia | 2008 | AceptadoConErrores |
   | `RegistroAnterior` distinto del último registro recibido de ese SIF (**simulado**, ver abajo) | 2003 | AceptadoConErrores |
@@ -27,12 +30,17 @@ No es un producto de la AEAT ni está avalado por ella. Reproduce lo que dicen s
   | `TipoRectificativa`, `FacturasRectificadas`, `FacturasSustituidas`, `ImporteRectificacion` incoherentes con `TipoFactura` | 1114–1119 | Incorrecto |
   | `Destinatarios` obligatorio (F1, F3, R1–R4) o prohibido (F2, R5) | 1189 / 1190 | Incorrecto |
   | `RechazoPrevio` sin `Subsanacion=S` | 1153 / 1161 | Incorrecto |
-  | Alta de un registro que ya existe; anulación «sin registro previo» de uno que existe | 3000 (+ `RegistroDuplicado`) | Incorrecto |
-  | Subsanación o anulación de un registro que no existe | 3002 | Incorrecto |
+  | `FacturaSimplificadaArt7273=S` fuera de F1, F3, R1–R4; `FacturaSinIdentifDestinatarioArt61d=S` fuera de F2, R5 | 1183 / 1185 | Incorrecto |
+  | `Macrodato=S` con `ImporteTotal` < 100.000.000; o sin `Macrodato=S` a partir de esa cifra | 1138 / 1139 | Incorrecto |
+  | `Tercero` sin `EmitidaPorTerceroODestinatario`, o con valor `D`; `T` sin `Tercero`; `D` sin `Destinatarios`; NIF del tercero igual al emisor | 1155 / 1159 / 1186 / 1158 / 1188 | Incorrecto |
+  | F2 cuya suma de base + cuota supera 3.000 € (+10 €), salvo acuerdo de facturación o art. 61d | 1150 | Incorrecto |
+  | Alta de un registro que ya existe | 3000 (+ `RegistroDuplicado`) | Incorrecto |
+  | Anulación «sin registro previo» de uno que existe (**código simulado**: el anexo 6.2 dice ERROR(10) sin código) | 3000 | Incorrecto |
+  | Subsanación o anulación de un registro que no existe (**código simulado**: el anexo dice ERROR(3) / ERROR(6) sin código) | 3002 | Incorrecto |
   | `RemisionRequerimiento` en el endpoint VERI\*FACTU | 4126 | SOAP Fault |
 
   La combinación `Subsanacion` / `RechazoPrevio` / `SinRegistroPrevio` sigue el anexo 6 («Operativas de alta y anulación admisibles») de *Validaciones y errores*.
-- **Respuesta** `RespuestaRegFactuSistemaFacturacion` con `CSV` (solo si se acepta algún registro), `DatosPresentacion`, `Cabecera`, `TiempoEsperaEnvio`, `EstadoEnvio` (Correcto / ParcialmenteCorrecto / Incorrecto) y una `RespuestaLinea` por registro. Los tests comprueban que todas las respuestas validan contra `RespuestaSuministro.xsd` y `RespuestaConsultaLR.xsd`.
+- **Respuesta** `RespuestaRegFactuSistemaFacturacion` con `CSV` (solo si se acepta algún registro), `DatosPresentacion`, `Cabecera`, `TiempoEsperaEnvio`, `EstadoEnvio` (Correcto / ParcialmenteCorrecto / Incorrecto) y una `RespuestaLinea` por registro. En `test/soap.test.ts` cada respuesta 200 se valida contra `RespuestaSuministro.xsd` o `RespuestaConsultaLR.xsd`, igual que las de los tests de extremo a extremo. Las respuestas de error (SOAP Fault, HTTP) no se validan contra XSD.
 - **Cotejo de QR**: `GET /wlpl/TIKE-CONT/ValidarQR?nif=…&numserie=…&fecha=DD-MM-AAAA&importe=…` (añade `&formato=json` para respuesta JSON). Responde «Encontrada» / «No encontrada» y los errores de parámetros 1001–1004 y 2001–2006 de la especificación del QR.
 - **Inyección de fallos y administración** bajo `/_sim/` (no existe en la AEAT).
 
@@ -83,11 +91,11 @@ curl -X POST -H "Content-Type: text/xml; charset=UTF-8" \
 | `POST /_sim/faults` | Añade un fallo (JSON, ver abajo) |
 | `DELETE /_sim/faults` | Borra los fallos pendientes |
 
-Cada fallo se aplica a las `count` peticiones SOAP siguientes (por defecto 1), en orden de llegada:
+Los `POST` a `/_sim/` exigen `Content-Type: application/json` (si no, 415). Cada fallo se aplica a las `count` peticiones SOAP siguientes (por defecto 1), en orden de llegada. Los de `type: "error"` solo los consume `RegFactuSistemaFacturacion`: una consulta no los gasta.
 
 ```sh
-# Las 3 próximas peticiones responden con el código 1100 en cada línea
-curl -X POST localhost:8080/_sim/faults -d '{"type":"error","code":1100,"count":3}'
+# Los 3 próximos envíos responden con el código 1100 en cada línea
+curl -X POST localhost:8080/_sim/faults -H "Content-Type: application/json" -d '{"type":"error","code":1100,"count":3}'
 # Otros tipos
 -d '{"type":"soap-fault","faultstring":"Servicio no disponible"}'
 -d '{"type":"http","status":503}'
@@ -96,10 +104,20 @@ curl -X POST localhost:8080/_sim/faults -d '{"type":"error","code":1100,"count":
 
 Con `type: "error"` el efecto depende del grupo del código en `errores.properties`: los de «rechazo del envío completo» (41xx, 35xx…) devuelven SOAP Fault; los de «rechazo de la factura» (1xxx, 3xxx) marcan cada línea `Incorrecto` y no se guarda nada; los de «aceptación» (2xxx) marcan las líneas `AceptadoConErrores` y sí se guardan.
 
+## Seguridad y límites
+
+Es una herramienta local de pruebas, sin autenticación.
+
+- Escuchando en loopback (lo normal) solo acepta `Host` `127.0.0.1`, `localhost` o `[::1]` (con puerto): una web no puede usarlo con DNS rebinding. Si llega `Origin`, debe ser el propio servidor. Las dos comprobaciones devuelven 403.
+- Cuerpos de más de 8 MB: 413 (1000 registros ocupan unos 3–4 MB). Como mucho 4 validaciones XSD a la vez; el resto espera.
+- No se admite `<!DOCTYPE` (4103): sin entidades externas ni expansión de entidades.
+- Con `--data`, el fichero se escribe de forma atómica (temporal y renombrado). Si al arrancar está truncado o no es del simulador, se avisa y no arranca.
+
 ## Qué se simula y qué no
 
-- **Encadenamiento.** La AEAT solo documenta los avisos 2002, 2003, 2007 y 2008. El simulador además compara `RegistroAnterior` con el último registro **recibido** de la misma cadena (NIF obligado + NIF del productor + `IdSistemaInformatico` + `NumeroInstalacion`), también si fue rechazado, porque sigue en la cadena del SIF. Si no coincide, lo marca `AceptadoConErrores` con el código 2003 y añade a la descripción `[simulador] …` con el registro esperado. La AEAT no publica un código propio para este caso. Los reenvíos de un registro ya recibido (misma huella) no cuentan como eslabón nuevo.
+- **Encadenamiento.** La AEAT solo documenta los avisos 2002, 2003, 2007 y 2008. El simulador además compara `RegistroAnterior` con el último registro **recibido** de la misma cadena (NIF obligado + NIF del productor + `IdSistemaInformatico` + `NumeroInstalacion`), también si fue rechazado, porque sigue en la cadena del SIF. Si no coincide, lo marca `AceptadoConErrores` con el código 2003 y añade a la descripción `[simulador] …` con el registro esperado. La AEAT no publica un código propio para este caso. Los reenvíos de un registro ya recibido (misma huella) no cuentan como eslabón nuevo. El aviso 2007 sí es de la AEAT («ya existen registros de facturación para dicho SIF y NIF», §4.3.1), pero qué cuenta como «ese SIF» es la misma clave simulada; solo cuentan los registros aceptados, porque la AEAT no guarda los rechazados.
 - **Huella.** Se recalcula con el algoritmo de la especificación; según su apartado 7, una huella incorrecta deja el registro «Aceptado con errores» (2000), no lo rechaza. Se aceptan las grafías equivalentes de importes (`123.1` = `123.10`). En la descripción del error se añade la huella esperada y la cadena usada, para depurar.
+- **Registro con un valor inválido en `IDFactura`**: la línea `Incorrecto 1100` repite ese valor en `IDFactura`, así que esa respuesta concreta no valida contra el XSD. No se sabe qué devuelve la AEAT en este caso.
 - **Un solo código por línea.** Si un registro tiene varios errores, se devuelve el primero: primero los rechazos y luego los avisos. El orden exacto de prioridad de la AEAT no está publicado.
 - **CSV**: 16 caracteres alfanuméricos aleatorios. No tiene el formato real ni se puede verificar.
 - **Sin firma, sin certificado ni censo.** No se comprueba la firma XAdES (`ds:Signature`), ni que los NIF existan, ni los apoderamientos (4104–4112, 1109, 2001…).
@@ -107,7 +125,7 @@ Con `type: "error"` el efecto depende del grupo del código en `errores.properti
 - **SOAP Fault**: HTTP 500 y `faultcode` `env:Client`, como manda SOAP 1.1. El formato `Codigo[NNNN].texto` copia el ejemplo del manual; el contenido exacto de `detail` de la AEAT no se reproduce.
 - **Consulta**: filtra por `ObligadoEmision` (o `Destinatario`), `PeriodoImputacion` (año y mes de la **fecha de expedición**, supuesto) y `NumSerieFactura`. Ignora el resto de filtros. Nunca pagina (`IndicadorPaginacion=N`).
 - **QR**: «Encontrada» solo si la factura existe, no está anulada y el importe coincide con `ImporteTotal` (supuesto, a partir del ejemplo 9.1.2.2). La respuesta HTML es mínima, no la página de la Sede.
-- **Fuera de alcance**: no se validan tipos impositivos, claves de régimen, recargo de equivalencia, NIF-IVA, `FechaHoraHusoGenRegistro` futura (2004), `FechaFinVeriFactu`, ni el modo «no VERI\*FACTU» (`RequerimientoSOAP`, `ValidarQRNoVerifactu`).
+- **Fuera de alcance**: no se validan tipos impositivos, claves de régimen, recargo de equivalencia, NIF-IVA, `FechaFinVeriFactu`, ni el modo «no VERI\*FACTU» (`RequerimientoSOAP`, `ValidarQRNoVerifactu`). Tampoco el aviso 2004 (`FechaHoraHusoGenRegistro` posterior a la hora de la AEAT): la AEAT no publica el margen que admite.
 
 ## Desarrollo
 
