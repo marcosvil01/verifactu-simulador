@@ -1,0 +1,149 @@
+# verifactu-simulador
+
+Simulador local del servicio web VERI\*FACTU de la AEAT. Sirve para probar de principio a fin un sistema informático de facturación (SIF) sin certificado y sin llamar a la AEAT real.
+
+No es un producto de la AEAT ni está avalado por ella. Reproduce lo que dicen sus documentos publicados (ver [Fuentes](#fuentes)). Donde la AEAT no documenta el comportamiento, el simulador hace una suposición y aquí se indica cuál.
+
+## Qué hace
+
+- **SOAP 1.1 por HTTP**, sin certificado, en la misma ruta que el puerto `SistemaVerifactu` del WSDL oficial:
+  `POST /wlpl/TIKE-CONT/ws/SistemaFacturacion/VerifactuSOAP`
+  - `RegFactuSistemaFacturacion`: altas y anulaciones (hasta 1000 `RegistroFactura` por envío, el límite del XSD).
+  - `ConsultaFactuSistemaFacturacion`: consulta de los registros guardados.
+- **Validación XSD** de cada petición con los esquemas oficiales. Si falla, devuelve un SOAP Fault `Codigo[4102]` (XML mal formado: `4103`; cuerpo vacío: `4138`).
+- **Validaciones de negocio por registro**, con los códigos y textos de `errores.properties`:
+
+  | Comprobación | Código | Resultado |
+  |---|---|---|
+  | Huella (SHA-256) que no coincide con la recalculada | 2000 | AceptadoConErrores |
+  | `ImporteTotal` / `CuotaTotal` que no cuadran con el desglose (margen de 10 €) | 2005 / 2006 | AceptadoConErrores |
+  | `PrimerRegistro=S` habiendo ya registros de ese SIF y NIF | 2007 | AceptadoConErrores |
+  | Huella del registro anterior: longitud / formato (64 hex en mayúsculas) | 2002 / 2003 | AceptadoConErrores |
+  | Huella anterior igual a la propia | 2008 | AceptadoConErrores |
+  | `RegistroAnterior` distinto del último registro recibido de ese SIF (**simulado**, ver abajo) | 2003 | AceptadoConErrores |
+  | `IDEmisorFactura` distinto del NIF de `ObligadoEmision` | 1108 | Incorrecto |
+  | `NumSerieFactura` con caracteres no permitidos | 1130 | Incorrecto |
+  | Fecha de expedición inexistente / futura / anterior al 28-10-2024 | 1105 / 1112 / 1152 | Incorrecto |
+  | `TipoRectificativa`, `FacturasRectificadas`, `FacturasSustituidas`, `ImporteRectificacion` incoherentes con `TipoFactura` | 1114–1119 | Incorrecto |
+  | `Destinatarios` obligatorio (F1, F3, R1–R4) o prohibido (F2, R5) | 1189 / 1190 | Incorrecto |
+  | `RechazoPrevio` sin `Subsanacion=S` | 1153 / 1161 | Incorrecto |
+  | Alta de un registro que ya existe; anulación «sin registro previo» de uno que existe | 3000 (+ `RegistroDuplicado`) | Incorrecto |
+  | Subsanación o anulación de un registro que no existe | 3002 | Incorrecto |
+  | `RemisionRequerimiento` en el endpoint VERI\*FACTU | 4126 | SOAP Fault |
+
+  La combinación `Subsanacion` / `RechazoPrevio` / `SinRegistroPrevio` sigue el anexo 6 («Operativas de alta y anulación admisibles») de *Validaciones y errores*.
+- **Respuesta** `RespuestaRegFactuSistemaFacturacion` con `CSV` (solo si se acepta algún registro), `DatosPresentacion`, `Cabecera`, `TiempoEsperaEnvio`, `EstadoEnvio` (Correcto / ParcialmenteCorrecto / Incorrecto) y una `RespuestaLinea` por registro. Los tests comprueban que todas las respuestas validan contra `RespuestaSuministro.xsd` y `RespuestaConsultaLR.xsd`.
+- **Cotejo de QR**: `GET /wlpl/TIKE-CONT/ValidarQR?nif=…&numserie=…&fecha=DD-MM-AAAA&importe=…` (añade `&formato=json` para respuesta JSON). Responde «Encontrada» / «No encontrada» y los errores de parámetros 1001–1004 y 2001–2006 de la especificación del QR.
+- **Inyección de fallos y administración** bajo `/_sim/` (no existe en la AEAT).
+
+## Cómo arrancarlo
+
+Requiere Node 20 o superior y pnpm.
+
+```sh
+pnpm install
+pnpm start                                   # compila y escucha en http://127.0.0.1:8080
+node dist/cli.js --port 8080 --data datos.json --wait 60
+```
+
+| Opción | Por defecto | Qué hace |
+|---|---|---|
+| `--port` | 8080 | Puerto HTTP |
+| `--host` | 127.0.0.1 | Interfaz. Pon `0.0.0.0` solo si el SIF corre en otra máquina o contenedor |
+| `--data` | (en memoria) | Guarda el estado en ese JSON y lo recupera al arrancar |
+| `--wait` | 60 | Valor de `TiempoEsperaEnvio` en las respuestas |
+
+## Cómo apuntar tu SIF al simulador
+
+Cambia la URL del servicio de pruebas de la AEAT (`https://prewww1.aeat.es/wlpl/TIKE-CONT/ws/SistemaFacturacion/VerifactuSOAP`) por:
+
+```
+http://127.0.0.1:8080/wlpl/TIKE-CONT/ws/SistemaFacturacion/VerifactuSOAP
+```
+
+Es HTTP sin TLS ni certificado de cliente: desactiva en tu SIF la carga del certificado para este entorno. La URL del QR equivalente es `http://127.0.0.1:8080/wlpl/TIKE-CONT/ValidarQR`.
+
+Prueba rápida con los ejemplos incluidos:
+
+```sh
+curl -X POST -H "Content-Type: text/xml; charset=UTF-8" \
+  --data-binary @examples/alta-primer-registro.xml \
+  http://127.0.0.1:8080/wlpl/TIKE-CONT/ws/SistemaFacturacion/VerifactuSOAP
+```
+
+`examples/` tiene una cadena completa: `alta-primer-registro.xml`, `alta-encadenada.xml`, `anulacion.xml` y `consulta.xml`.
+
+## Administración e inyección de fallos
+
+| Método y ruta | Qué hace |
+|---|---|
+| `GET /_sim/records` | Lista los registros guardados |
+| `POST /_sim/reset` | Borra registros, cadenas y fallos pendientes |
+| `GET /_sim/faults` | Fallos pendientes |
+| `POST /_sim/faults` | Añade un fallo (JSON, ver abajo) |
+| `DELETE /_sim/faults` | Borra los fallos pendientes |
+
+Cada fallo se aplica a las `count` peticiones SOAP siguientes (por defecto 1), en orden de llegada:
+
+```sh
+# Las 3 próximas peticiones responden con el código 1100 en cada línea
+curl -X POST localhost:8080/_sim/faults -d '{"type":"error","code":1100,"count":3}'
+# Otros tipos
+-d '{"type":"soap-fault","faultstring":"Servicio no disponible"}'
+-d '{"type":"http","status":503}'
+-d '{"type":"delay","ms":30000}'     # retardo; úsalo para provocar el timeout de tu cliente
+```
+
+Con `type: "error"` el efecto depende del grupo del código en `errores.properties`: los de «rechazo del envío completo» (41xx, 35xx…) devuelven SOAP Fault; los de «rechazo de la factura» (1xxx, 3xxx) marcan cada línea `Incorrecto` y no se guarda nada; los de «aceptación» (2xxx) marcan las líneas `AceptadoConErrores` y sí se guardan.
+
+## Qué se simula y qué no
+
+- **Encadenamiento.** La AEAT solo documenta los avisos 2002, 2003, 2007 y 2008. El simulador además compara `RegistroAnterior` con el último registro **recibido** de la misma cadena (NIF obligado + NIF del productor + `IdSistemaInformatico` + `NumeroInstalacion`), también si fue rechazado, porque sigue en la cadena del SIF. Si no coincide, lo marca `AceptadoConErrores` con el código 2003 y añade a la descripción `[simulador] …` con el registro esperado. La AEAT no publica un código propio para este caso. Los reenvíos de un registro ya recibido (misma huella) no cuentan como eslabón nuevo.
+- **Huella.** Se recalcula con el algoritmo de la especificación; según su apartado 7, una huella incorrecta deja el registro «Aceptado con errores» (2000), no lo rechaza. Se aceptan las grafías equivalentes de importes (`123.1` = `123.10`). En la descripción del error se añade la huella esperada y la cadena usada, para depurar.
+- **Un solo código por línea.** Si un registro tiene varios errores, se devuelve el primero: primero los rechazos y luego los avisos. El orden exacto de prioridad de la AEAT no está publicado.
+- **CSV**: 16 caracteres alfanuméricos aleatorios. No tiene el formato real ni se puede verificar.
+- **Sin firma, sin certificado ni censo.** No se comprueba la firma XAdES (`ds:Signature`), ni que los NIF existan, ni los apoderamientos (4104–4112, 1109, 2001…).
+- **Control de flujo**: `TiempoEsperaEnvio` es fijo (`--wait`) y no se penaliza a quien envía antes de tiempo.
+- **SOAP Fault**: HTTP 500 y `faultcode` `env:Client`, como manda SOAP 1.1. El formato `Codigo[NNNN].texto` copia el ejemplo del manual; el contenido exacto de `detail` de la AEAT no se reproduce.
+- **Consulta**: filtra por `ObligadoEmision` (o `Destinatario`), `PeriodoImputacion` (año y mes de la **fecha de expedición**, supuesto) y `NumSerieFactura`. Ignora el resto de filtros. Nunca pagina (`IndicadorPaginacion=N`).
+- **QR**: «Encontrada» solo si la factura existe, no está anulada y el importe coincide con `ImporteTotal` (supuesto, a partir del ejemplo 9.1.2.2). La respuesta HTML es mínima, no la página de la Sede.
+- **Fuera de alcance**: no se validan tipos impositivos, claves de régimen, recargo de equivalencia, NIF-IVA, `FechaHoraHusoGenRegistro` futura (2004), `FechaFinVeriFactu`, ni el modo «no VERI\*FACTU» (`RequerimientoSOAP`, `ValidarQRNoVerifactu`).
+
+## Desarrollo
+
+```sh
+pnpm typecheck && pnpm test && pnpm build
+```
+
+Código en `src/`: `hash.ts` (huella), `soap.ts` (alta, anulación y consulta), `xml.ts` (XSD y XML), `qr.ts`, `server.ts`, `cli.ts`. La huella y las reglas se han escrito desde la documentación de la AEAT, sin copiar código de ningún SIF, para que el simulador pueda encontrar errores del SIF en lugar de repetirlos.
+
+## Fuentes
+
+Documentos consultados y descargados el 04-12-2026; los SHA-256 son de los ficheros descargados ese día.
+
+| Documento | Versión | URL | SHA-256 |
+|---|---|---|---|
+| WSDL `SistemaFacturacion.wsdl` | tikeV1.0 | https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tikeV1.0/cont/ws/SistemaFacturacion.wsdl | `05919120…af48602` |
+| Descripción del servicio web VERI\*FACTU | 1.0.3 (28-07-2025) | https://sede.agenciatributaria.gob.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/Veri-Factu_Descripcion_SWeb.pdf | `b3570f6a…e553c02` |
+| Especificaciones técnicas para la huella o hash | 0.1.2 (27-08-2024) | https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/Veri-Factu_especificaciones_huella_hash_registros.pdf | `f4334c25…2653d7de` |
+| Validaciones y errores | 1.2.2 (08-04-2026) | https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/Validaciones_Errores_Veri-Factu.pdf | `426eb926…3513440` |
+| Listado de códigos de error (`errores.properties`) | sin versión | https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tikeV1.0/cont/ws/errores.properties | `06519ceb…481d5902` |
+| Especificaciones técnicas del código QR | 0.5.0 (10-12-2025) | https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/DetalleEspecificacTecnCodigoQRfactura.pdf | `f86b3c26…1501b49eb` |
+
+### Esquemas en `schemas/`
+
+Copias sin modificar de los XSD oficiales (cabeceras de la AEAT incluidas), comprobadas por SHA-256 contra la descarga del 04-12-2026 desde `https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tikeV1.0/cont/ws/`:
+
+| Fichero | SHA-256 |
+|---|---|
+| `SuministroLR.xsd` | `26bacfc6229d1a314758753244219ba207b2dcc8e2a22f7ab60b8ab6bae877e1` |
+| `SuministroInformacion.xsd` | `ee4c1655175644de44c4c25055ffeb8e5f4bb4bc3834ce8254d4222ef18c8aa1` |
+| `RespuestaSuministro.xsd` | `82acf80f785643caac13087aae66808ed721a13f08ca5218cf8ae81b695549ef` |
+| `ConsultaLR.xsd` | `bf2cdb8fc4b95b291757a72b76d8fffca06a6d30d9329122ca2fd6b2d5f8f1b1` |
+| `RespuestaConsultaLR.xsd` | `de35063acb8d9ba0d6ae51acc6b595de9c2b12333250e95e13108ef5f2670d45` |
+| `SistemaFacturacion.wsdl` | `05919120708ff7650612fa6683c9336eaf919335d9a4db10e86759190af48602` |
+| `errores.properties` | `06519ceb23422bd6b0ad3bfb659e3007615050da4920781d12cff536481d5902` |
+
+- `xmldsig-core-schema.xsd` es el esquema del W3C (https://www.w3.org/TR/xmldsig-core/xmldsig-core-schema.xsd) sin su `DOCTYPE` externo, para validar sin red.
+- `SuministroInformacion.xsd` importa xmldsig desde una URL remota; al cargarlo, el simulador cambia esa ruta por la copia local **solo en memoria**. El fichero en disco no se toca.
+- `sim-soap-envelope.xsd` es propio del simulador: un sobre SOAP 1.1 mínimo que valida el contenido del `Body` contra los XSD oficiales.
