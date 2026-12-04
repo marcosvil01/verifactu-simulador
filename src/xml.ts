@@ -62,6 +62,11 @@ const SONDA = `<lr:RegistroFactura xmlns:lr="${BASE}SuministroLR.xsd" xmlns:sf="
  * Devuelve índice -> campo de los registros con valores incorrectos, o null si hay algún error
  * estructural (falta o sobra un elemento), en la Cabecera o no reconocido: entonces se rechaza el envío.
  */
+const CAMPOS_IDFACTURA = new Set([
+  'IDEmisorFactura', 'NumSerieFactura', 'FechaExpedicionFactura',
+  'IDEmisorFacturaAnulada', 'NumSerieFacturaAnulada', 'FechaExpedicionFacturaAnulada',
+]);
+
 export async function camposIncorrectosPorRegistro(xml: string): Promise<Map<number, string> | null> {
   const bloques = [...xml.matchAll(RE_REGISTRO)];
   if (bloques.length === 0 || bloques.length > 1000) return null;
@@ -75,7 +80,8 @@ export async function camposIncorrectosPorRegistro(xml: string): Promise<Map<num
   for (const e of r.errors) {
     const i = /^r(\d+)\.xml$/.exec(e.loc?.fileName ?? '');
     const campo = /^Schemas validity error : Element '(?:\{[^}]*\})?([^']+)': (?:\[facet |'.*' is not a valid value)/.exec(e.message);
-    if (!i || !campo) return null;
+    // A bad value in IDFactura would be echoed in the response line and break RespuestaSuministro.xsd.
+    if (!i || !campo || CAMPOS_IDFACTURA.has(campo[1])) return null;
     if (!campos.has(Number(i[1]))) campos.set(Number(i[1]), campo[1]);
   }
   return campos.size ? campos : null;

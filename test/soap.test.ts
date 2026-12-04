@@ -218,6 +218,15 @@ describe('revisión: errores sintácticos por registro (Validaciones §3.1 punto
     expect(r.status).toBe(500);
     expect(r.body).toContain('Codigo[4102]');
   });
+
+  test('un valor incorrecto en IDFactura rechaza el envío (4102): no cabe en una respuesta válida', async () => {
+    const malo = alta({ num: 'V-5' }).xml.replace('<sum1:FechaExpedicionFactura>01-12-2026<', '<sum1:FechaExpedicionFactura>2026-12-99<');
+    expect(malo).toContain('2026-12-99');
+    const r = await procesarSoap(regFactu([alta({ num: 'V-4' }).xml, malo]), store, { tiempoEspera: 60 });
+    expect(r.status).toBe(500);
+    expect(r.body).toContain('Codigo[4102]');
+    expect(store.datos.registros[`${NIF}|V-4|01-12-2026`]).toBeUndefined();
+  });
 });
 
 describe('revisión: XML hostil o con referencias de carácter', () => {
