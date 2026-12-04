@@ -1,0 +1,119 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { err } from './errores.js';
+import { validarQr } from './qr.js';
+import { procesarSoap } from './soap.js';
+import { Store } from './store.js';
+import { fault } from './xml.js';
+
+/** Misma ruta que el puerto SistemaVerifactu del WSDL oficial (SistemaFacturacion.wsdl). */
+export const RUTA_SOAP = '/wlpl/TIKE-CONT/ws/SistemaFacturacion/VerifactuSOAP';
+/** Misma ruta que el servicio de cotejo de QR de la AEAT. */
+export const RUTA_QR = '/wlpl/TIKE-CONT/ValidarQR';
+const LIMITE_CUERPO = 20 * 1024 * 1024;
+
+export type Fallo =
+  | { type: 'error'; code: number; count: number }
+  | { type: 'soap-fault'; faultstring?: string; count: number }
+  | { type: 'http'; status: number; count: number }
+  | { type: 'delay'; ms: number; count: number };
+
+export interface OpcionesServidor { store?: Store; tiempoEspera?: number }
+
+export function crearServidor(opts: OpcionesServidor = {}): Server & { store: Store; fallos: Fallo[] } {
+  const store = opts.store ?? new Store();
+  const tiempoEspera = opts.tiempoEspera ?? 60;
+  const fallos: Fallo[] = [];
+
+  /** Consume el primer fallo pendiente (cada uno se aplica a las N siguientes peticiones SOAP). */
+  function tomarFallo(): Fallo | undefined {
+    const f = fallos[0];
+    if (f && --f.count <= 0) fallos.shift();
+    return f;
+  }
+
+  async function atender(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const enviar = (status: number, tipo: string, body: string) => {
+      res.writeHead(status, { 'Content-Type': tipo }).end(body);
+    };
+    const xml = (status: number, body: string) => enviar(status, 'text/xml; charset=UTF-8', body);
+    const json = (status: number, body: unknown) => enviar(status, 'application/json; charset=utf-8', JSON.stringify(body, null, 2));
+
+    if (url.pathname === RUTA_SOAP) {
+      if (req.method !== 'POST') return xml(500, fault('env:Client', `Codigo[4135].${err(4135).texto}`));
+      const cuerpo = await leerCuerpo(req);
+      if (cuerpo === null) return enviar(413, 'text/plain; charset=utf-8', 'Petición demasiado grande');
+      const f = tomarFallo();
+      if (f?.type === 'delay') await new Promise((r) => setTimeout(r, f.ms));
+      if (f?.type === 'http') return enviar(f.status, 'text/plain; charset=utf-8', `Error HTTP ${f.status} simulado`);
+      if (f?.type === 'soap-fault') return xml(500, fault('env:Server', f.faultstring ?? 'Error técnico simulado'));
+      const r = await procesarSoap(cuerpo, store, { tiempoEspera, forzar: f?.type === 'error' ? f.code : undefined });
+      return xml(r.status, r.body);
+    }
+
+    if (url.pathname === RUTA_QR && req.method === 'GET') {
+      const r = validarQr(url.searchParams, store);
+      return enviar(r.status, r.tipo, r.body);
+    }
+
+    // --- Administración del simulador (no existe en la AEAT) ---
+    if (url.pathname === '/_sim/records' && req.method === 'GET') return json(200, Object.values(store.datos.registros));
+    if (url.pathname === '/_sim/reset' && req.method === 'POST') {
+      store.reset();
+      fallos.length = 0;
+      return json(200, { ok: true });
+    }
+    if (url.pathname === '/_sim/faults') {
+      if (req.method === 'GET') return json(200, fallos);
+      if (req.method === 'DELETE') { fallos.length = 0; return json(200, { ok: true }); }
+      if (req.method === 'POST') {
+        const f = validarFallo(await leerCuerpo(req));
+        if (typeof f === 'string') return json(400, { error: f });
+        fallos.push(f);
+        return json(201, fallos);
+      }
+    }
+    return enviar(404, 'text/plain; charset=utf-8', 'No encontrado');
+  }
+
+  const servidor = createServer((req, res) => {
+    atender(req, res).catch((e: unknown) => {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'text/xml; charset=UTF-8' })
+          .end(fault('env:Server', `Error interno del simulador: ${e instanceof Error ? e.message : String(e)}`));
+      }
+    });
+  });
+  return Object.assign(servidor, { store, fallos });
+}
+
+function leerCuerpo(req: IncomingMessage): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    const trozos: Buffer[] = [];
+    let total = 0;
+    req.on('data', (c: Buffer) => {
+      total += c.length;
+      if (total > LIMITE_CUERPO) { resolve(null); req.destroy(); } else trozos.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(trozos).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+const entero = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+
+function validarFallo(cuerpo: string | null): Fallo | string {
+  let f: Record<string, unknown>;
+  try { f = JSON.parse(cuerpo ?? '') as Record<string, unknown>; } catch { return 'JSON no válido'; }
+  const count = f.count ?? 1;
+  if (!entero(count, 1, 100000)) return 'count debe ser un entero entre 1 y 100000';
+  switch (f.type) {
+    case 'error': return entero(f.code, 1, 99999) ? { type: 'error', code: f.code as number, count: count as number } : 'code debe ser un código de error numérico';
+    case 'http': return entero(f.status, 400, 599) ? { type: 'http', status: f.status as number, count: count as number } : 'status debe estar entre 400 y 599';
+    case 'delay': return entero(f.ms, 0, 600000) ? { type: 'delay', ms: f.ms as number, count: count as number } : 'ms debe estar entre 0 y 600000';
+    case 'soap-fault':
+      if (f.faultstring !== undefined && typeof f.faultstring !== 'string') return 'faultstring debe ser texto';
+      return { type: 'soap-fault', faultstring: f.faultstring as string | undefined, count: count as number };
+    default: return 'type debe ser error, soap-fault, http o delay';
+  }
+}

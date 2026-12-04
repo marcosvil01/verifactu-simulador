@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sum="https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tike/cont/ws/SuministroLR.xsd" xmlns:sum1="https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tike/cont/ws/SuministroInformacion.xsd">
+<soapenv:Header/>
+<soapenv:Body>
+<con:ConsultaFactuSistemaFacturacion xmlns:con="https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tike/cont/ws/ConsultaLR.xsd">
+<con:Cabecera>
+<sum1:IDVersion>1.0</sum1:IDVersion>
+<sum1:ObligadoEmision>
+<sum1:NombreRazon>Empresa de prueba SL</sum1:NombreRazon>
+<sum1:NIF>89890001K</sum1:NIF>
+</sum1:ObligadoEmision>
+</con:Cabecera>
+<con:FiltroConsulta>
+<con:PeriodoImputacion>
+<sum1:Ejercicio>2026</sum1:Ejercicio>
+<sum1:Periodo>12</sum1:Periodo>
+</con:PeriodoImputacion>
+</con:FiltroConsulta>
+<con:DatosAdicionalesRespuesta>
+<con:MostrarNombreRazonEmisor>S</con:MostrarNombreRazonEmisor>
+<con:MostrarSistemaInformatico>S</con:MostrarSistemaInformatico>
+</con:DatosAdicionalesRespuesta>
+</con:ConsultaFactuSistemaFacturacion>
+</soapenv:Body>
+</soapenv:Envelope>
