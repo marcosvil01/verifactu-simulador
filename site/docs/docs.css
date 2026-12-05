@@ -92,8 +92,8 @@
 .dx-table:focus-visible { outline-offset: 2px; }
 
 /* the kit flags text in [brackets] as a left-over placeholder; here those are the README's literal
-   code (Codigo[4102], [::1], JSON arrays), so code in the text keeps no red outline */
-.dx-prose code[data-placeholder] { outline: none; }
+   code (Codigo[4102], [::1], JSON arrays), so nothing on this page gets the red outline */
+[data-placeholder]:not(img) { outline: none; }
 
 .dx-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
