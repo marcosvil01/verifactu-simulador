@@ -157,6 +157,9 @@
   .kv__row > code.is-sim { color: var(--u-ink); }
   .kv__row > code.is-no { color: var(--u-muted); }
 
+  /* a small laptop: seven words and the button do not fit, so Validación and Informe wait in the Simulador menu */
+  @media (min-width: 1024px) and (max-width: 1279px) { .nav__item--wide { display: none; } }
+
   /* a narrow phone: the bar keeps the name and the menu; the GitHub button waits in the sheet and the close */
   @media (max-width: 379px) { .nav:not(.is-open) .nav__actions { display: none; } .nav:not(.is-open) .nav__toggle { margin-left: auto; } }
   @media (max-width: 639px) {
@@ -226,10 +229,11 @@
           </div>
         </div>
       </div>
-      <div class="nav__item"><a class="nav__link" href="#validacion">Validación</a></div>
-      <div class="nav__item"><a class="nav__link" href="#informe">Informe</a></div>
+      <div class="nav__item nav__item--wide"><a class="nav__link" href="#validacion">Validación</a></div>
+      <div class="nav__item nav__item--wide"><a class="nav__link" href="#informe">Informe</a></div>
       <div class="nav__item"><a class="nav__link" href="#arranque">Arranque</a></div>
       <div class="nav__item"><a class="nav__link" href="#limites">Límites</a></div>
+      <div class="nav__item"><a class="nav__link" href="docs/">Documentación</a></div>
     </nav>
     <div class="nav__actions">
       <a class="btn btn--primary" href="https://github.com/marcosvil01/verifactu-simulador">Ver en GitHub</a>
@@ -340,7 +344,7 @@
         <h2 id="envio-h" class="span-5">Cada envío de tu SIF, con su respuesta</h2>
         <div class="span-6 start-7 stack-4">
           <p>Tu SIF envía RegFactuSistemaFacturacion a la ruta del WSDL oficial. El simulador valida el XML, recalcula la huella y responde con EstadoEnvio y un CSV.</p>
-          <p><a class="link" href="https://github.com/marcosvil01/verifactu-simulador#cómo-apuntar-tu-sif-al-simulador">Leer cómo apuntar tu SIF</a></p>
+          <p><a class="link" href="docs/#cómo-apuntar-tu-sif-al-simulador">Leer cómo apuntar tu SIF</a></p>
         </div>
       </div>
       <div class="ui app fill" role="img" aria-label="La ventana del simulador: a la izquierda los registros recibidos con su estado; a la derecha el alta FAC-2026-0001 en XML y la respuesta con EstadoEnvio Correcto, y el informe de conformidad con resultado apto" data-ui-pause-host>
@@ -427,7 +431,7 @@
             <li><span class="rows__name">Reloj</span><span class="rows__value">/_sim/clock</span><p>Fija o adelanta la hora para probar fechas y plazos.</p></li>
             <li><span class="rows__name">Censo</span><span class="rows__value">/_sim/censo</span><p>NIF y nombre, para probar los rechazos 4104 y 1193.</p></li>
           </ul>
-          <p><a class="link" href="https://github.com/marcosvil01/verifactu-simulador#administración-e-inyección-de-fallos">Leer la API de /_sim/</a></p>
+          <p><a class="link" href="docs/#administración-e-inyección-de-fallos">Leer la API de /_sim/</a></p>
         </div>
         <div class="frame frame--split frame--fill span-6 start-7" data-visual data-fx="fluted-glass" data-fx-seed="4711" data-fx-params='{"speed":0,"calm":0.6,"calmX":0.4,"calmY":0.4}'>
           <div class="stage stage--fade-br"><div class="at-corner to-edge" style="--ax:56px;--ay:56px" data-ui-loop>
@@ -559,7 +563,7 @@
             <li><span class="rows__name">Fallo</span><span class="rows__value">no apto</span><p>Control de flujo, huella, cadena y envíos rechazados enteros.</p></li>
             <li><span class="rows__name">Aviso</span><span class="rows__value">apto</span><p>Importes, rechazos sin subsanar, duplicados y reenvíos con Incidencia=S.</p></li>
           </ul>
-          <p><a class="link" href="https://github.com/marcosvil01/verifactu-simulador#informe-de-conformidad">Leer cómo se calcula el informe</a></p>
+          <p><a class="link" href="docs/#informe-de-conformidad">Leer cómo se calcula el informe</a></p>
         </div>
         <div class="frame frame--split frame--lit frame--fill span-6 start-7">
           <div class="stage stage--fade-b"><div class="at-rise to-edge" style="--w:520px;--ay:48px">
@@ -644,7 +648,7 @@ expect(informe.resultado).toBe('apto');</pre>
         <div class="span-5 stack-4">
           <h2 id="limites-h">Límites del simulador</h2>
           <p>Lo que no hace, dicho antes de que lo descubras.</p>
-          <p><a class="link" href="https://github.com/marcosvil01/verifactu-simulador#qué-se-simula-y-qué-no">Leer qué se simula y qué no</a></p>
+          <p><a class="link" href="docs/#qué-se-simula-y-qué-no">Leer qué se simula y qué no</a></p>
           <div class="frame frame--lit lim-frame">
             <div class="stage stage--fade-b"><div class="at-corner" style="--ax:32px;--ay:32px">
               <div class="ui ui-panel kv" style="width:460px">
@@ -689,7 +693,7 @@ expect(informe.resultado).toBe('apto');</pre>
         </div>
         <div class="span-2 footer__col"><h3>Simulador</h3><ul><li><a href="#envio">Envío y respuesta</a></li><li><a href="#fallos">Fallos y reloj</a></li><li><a href="#validacion">Validación</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Pruebas</h3><ul><li><a href="#informe">Informe</a></li><li><a href="#arranque">Arranque</a></li><li><a href="#limites">Límites</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Proyecto</h3><ul><li><a href="https://github.com/marcosvil01/verifactu-simulador#readme">README</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador/blob/main/LICENSE">Licencia</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador">GitHub</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Proyecto</h3><ul><li><a href="docs/">Documentación</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador/blob/main/LICENSE">Licencia</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador">GitHub</a></li></ul></div>
       </div>
       <div class="footer__legal">
         <span>&copy; 2026 verifactu-simulador · Apache-2.0</span>
