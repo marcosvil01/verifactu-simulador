@@ -8,3 +8,4 @@ site/shots/
 shots/
 chrome-check/
 chrome-gate/
+.vitest/
