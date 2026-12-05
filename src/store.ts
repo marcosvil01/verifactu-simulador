@@ -28,10 +28,30 @@ export interface Eslabon { IDEmisorFactura: string; NumSerieFactura: string; Fec
  */
 export interface Cadena { ultimo: Eslabon; huellas: string[]; aceptados?: boolean }
 
+/** Registro recibido por RequerimientoSOAP: cada uno se da de alta como nuevo (SWeb §10), sin tocar los de VERI*FACTU. */
+export interface RegistroRequerimiento {
+  IDEmisorFactura: string; NumSerieFactura: string; FechaExpedicionFactura: string; TipoOperacion: 'Alta' | 'Anulacion';
+  estado: 'Correcto' | 'AceptadoConErrores' | 'Incorrecto'; codigoError?: number; firma: 'valida' | 'no valida' | 'ausente'; timestamp: string;
+}
+
+/** Requerimiento de la AEAT dado de alta en /_sim/requerimientos (simulado) y lo recibido para él. */
+export interface Requerimiento {
+  creado: string;
+  /** Momento del envío con FinRequerimiento=S. */
+  cerrado?: string;
+  envios: number;
+  enviosTrasCierre: number;
+  registros: RegistroRequerimiento[];
+  /** Cadenas de los registros de este requerimiento: separadas de las de VERI*FACTU (SWeb §6.6). */
+  cadenas: Record<string, Cadena>;
+}
+
 export interface Datos {
   registros: Record<string, Registro>;
   cadenas: Record<string, Cadena>;
   secuencia: number;
+  /** RefRequerimiento -> requerimiento. Sistemas de gestión distintos en la AEAT: nada se comparte con registros/cadenas. */
+  requerimientos: Record<string, Requerimiento>;
 }
 
 const esObjeto = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -41,18 +61,29 @@ function cargar(fichero: string): Datos {
   try { d = JSON.parse(readFileSync(fichero, 'utf8')); } catch (e) { d = e; }
   const valido = esObjeto(d) && esObjeto(d.registros) && esObjeto(d.cadenas) && Number.isInteger(d.secuencia)
     && Object.values(d.registros).every((r) => esObjeto(r) && typeof r.NumSerieFactura === 'string' && typeof r.estado === 'string')
-    && Object.values(d.cadenas).every((c) => esObjeto(c) && esObjeto(c.ultimo) && Array.isArray(c.huellas));
+    && Object.values(d.cadenas).every((c) => esObjeto(c) && esObjeto(c.ultimo) && Array.isArray(c.huellas))
+    // Ficheros de versiones anteriores no tienen requerimientos.
+    && (d.requerimientos === undefined || (esObjeto(d.requerimientos)
+      && Object.values(d.requerimientos).every((r) => esObjeto(r) && Array.isArray(r.registros) && esObjeto(r.cadenas))));
   if (!valido) throw new Error(`El fichero de datos ${fichero} no es un estado válido del simulador (¿truncado o de otro programa?). Bórralo o usa otro --data.`);
-  return d as Datos;
+  const datos = d as unknown as Datos;
+  return { ...datos, requerimientos: datos.requerimientos ?? {} };
 }
+
+export const nuevoRequerimiento = (creado: string): Requerimiento => ({ creado, envios: 0, enviosTrasCierre: 0, registros: [], cadenas: {} });
 
 export const claveFactura = (nif: string, num: string, fecha: string) => `${nif}|${num}|${fecha}`;
 
 export class Store {
-  datos: Datos = { registros: {}, cadenas: {}, secuencia: 0 };
+  datos: Datos = { registros: {}, cadenas: {}, secuencia: 0, requerimientos: {} };
 
   constructor(private readonly fichero?: string) {
     if (fichero && existsSync(fichero)) this.datos = cargar(fichero);
+  }
+
+  /** Requerimiento dado de alta con esa referencia (sin heredar de Object.prototype: «constructor» es alfanumérica). */
+  requerimiento(ref: string): Requerimiento | undefined {
+    return Object.hasOwn(this.datos.requerimientos, ref) ? this.datos.requerimientos[ref] : undefined;
   }
 
   /** Escritura atómica: un corte a mitad no deja el fichero truncado. */
@@ -62,8 +93,10 @@ export class Store {
     renameSync(`${this.fichero}.tmp`, this.fichero);
   }
 
+  /** Las referencias de requerimiento son configuración (como el censo): se conservan, vacías. */
   reset(): void {
-    this.datos = { registros: {}, cadenas: {}, secuencia: 0 };
+    const requerimientos = Object.fromEntries(Object.entries(this.datos.requerimientos).map(([ref, r]) => [ref, nuevoRequerimiento(r.creado)]));
+    this.datos = { registros: {}, cadenas: {}, secuencia: 0, requerimientos };
     this.guardar();
   }
 

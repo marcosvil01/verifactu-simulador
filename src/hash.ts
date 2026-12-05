@@ -41,6 +41,20 @@ export function camposAnulacion(d: DatosAnulacion): Campos {
   ];
 }
 
+export interface DatosEvento {
+  NIFProductor?: string; IDProductor?: string; IdSistemaInformatico: string; Version: string; NumeroInstalacion: string;
+  NIFObligado: string; TipoEvento: string; HuellaEventoAnterior?: string; FechaHoraHusoGenEvento: string;
+}
+
+/** Spec §3.c: la clave NIF sale dos veces (productor del SIF y obligado). */
+export function camposEvento(d: DatosEvento): Campos {
+  return [
+    ['NIF', d.NIFProductor], ['ID', d.IDProductor], ['IdSistemaInformatico', d.IdSistemaInformatico], ['Version', d.Version],
+    ['NumeroInstalacion', d.NumeroInstalacion], ['NIF', d.NIFObligado], ['TipoEvento', d.TipoEvento],
+    ['HuellaEvento', d.HuellaEventoAnterior], ['FechaHoraHusoGenEvento', d.FechaHoraHusoGenEvento],
+  ];
+}
+
 /** "123.1" y "123.10" son igual de válidos para la huella (spec §3): todas las grafías equivalentes. */
 export function variantesImporte(raw: string): string[] {
   const v = raw.trim();

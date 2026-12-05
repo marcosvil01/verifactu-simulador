@@ -9,27 +9,39 @@ export const NS = {
   sf: `${BASE}SuministroInformacion.xsd`,
   sfR: `${BASE}RespuestaSuministro.xsd`,
   sfLRRC: `${BASE}RespuestaConsultaLR.xsd`,
+  sfVR: `${BASE}RespuestaValRegistNoVeriFactu.xsd`,
 } as const;
 
 // --- Validación XSD -------------------------------------------------------------------------
 
 const leer = (f: string) => readFileSync(new URL(f, SCHEMAS_DIR), 'utf8');
 const XMLDSIG_REMOTO = 'http://www.w3.org/TR/xmldsig-core/xmldsig-core-schema.xsd';
+// xmllint-wasm no hace peticiones de red: la import remota de xmldsig se apunta (solo en memoria) a la copia local.
+const local = (f: string) => ({ fileName: f, contents: leer(f).replace(XMLDSIG_REMOTO, 'xmldsig-core-schema.xsd') });
+const SUMINISTRO = local('SuministroInformacion.xsd'), XMLDSIG = local('xmldsig-core-schema.xsd');
+/** Esquema principal y los que importa, por tipo de documento. */
 const ESQUEMAS = {
-  principal: { fileName: 'sim-soap-envelope.xsd', contents: leer('sim-soap-envelope.xsd') },
-  // xmllint-wasm no hace peticiones de red: la import remota de xmldsig se apunta (solo en memoria) a la copia local.
-  preload: [
-    { fileName: 'SuministroInformacion.xsd', contents: leer('SuministroInformacion.xsd').replace(XMLDSIG_REMOTO, 'xmldsig-core-schema.xsd') },
-    ...['SuministroLR.xsd', 'ConsultaLR.xsd', 'RespuestaSuministro.xsd', 'RespuestaConsultaLR.xsd', 'xmldsig-core-schema.xsd']
-      .map((f) => ({ fileName: f, contents: leer(f) })),
-  ],
+  sobre: {
+    schema: local('sim-soap-envelope.xsd'),
+    preload: [SUMINISTRO, XMLDSIG, ...['SuministroLR.xsd', 'ConsultaLR.xsd', 'RespuestaSuministro.xsd', 'RespuestaConsultaLR.xsd'].map(local)],
+  },
+  /** RegistroAlta o RegistroAnulacion sueltos (servicio ValRegistroNoVF, doc. 0.2 §7.2). */
+  registro: { schema: SUMINISTRO, preload: [XMLDSIG] },
+  respuestaValidacion: { schema: local('RespuestaValRegistNoVeriFactu.xsd'), preload: [SUMINISTRO, XMLDSIG] },
+  evento: { schema: local('EventosSIF.xsd'), preload: [XMLDSIG] },
 };
+export type TipoDocumento = keyof typeof ESQUEMAS;
 
 export interface ResultadoXsd { valido: boolean; errores: string[] }
 
 /** Valida un sobre SOAP completo: el hijo de Body debe ser un elemento global de los XSD de la AEAT. */
 export async function validarSobre(xml: string): Promise<ResultadoXsd> {
-  const r = await validar([{ fileName: 'peticion.xml', contents: xml }]);
+  return validarDocumento(xml, 'sobre');
+}
+
+/** Valida un documento cuya raíz es un elemento global del esquema de ese tipo. */
+export async function validarDocumento(xml: string, tipo: TipoDocumento): Promise<ResultadoXsd> {
+  const r = await validar([{ fileName: 'peticion.xml', contents: xml }], tipo);
   return { valido: r.valid, errores: r.errors.map((e) => e.message) };
 }
 
@@ -37,10 +49,11 @@ export async function validarSobre(xml: string): Promise<ResultadoXsd> {
 const MAX_VALIDACIONES = 4;
 let activas = 0;
 const esperando: (() => void)[] = [];
-async function validar(xml: { fileName: string; contents: string }[]) {
+export async function validar(xml: { fileName: string; contents: string }[], tipo: TipoDocumento = 'sobre') {
   if (activas >= MAX_VALIDACIONES) await new Promise<void>((r) => esperando.push(r)); else activas++;
   try {
-    return await validateXML({ xml, schema: [ESQUEMAS.principal], preload: ESQUEMAS.preload, maxMemoryPages: 1024 });
+    const e = ESQUEMAS[tipo];
+    return await validateXML({ xml, schema: [e.schema], preload: e.preload, maxMemoryPages: 1024 });
   } finally {
     const siguiente = esperando.shift();
     if (siguiente) siguiente(); else activas--; // el hueco pasa directamente al siguiente en espera
@@ -85,6 +98,57 @@ export async function camposIncorrectosPorRegistro(xml: string): Promise<Map<num
     if (!campos.has(Number(i[1]))) campos.set(Number(i[1]), campo[1]);
   }
   return campos.size ? campos : null;
+}
+
+// --- Elementos como documento propio -------------------------------------------------------------
+
+// Comentarios, CDATA e instrucciones se saltan; el resto es una etiqueta (con atributos entre comillas que pueden llevar '>').
+const RE_ETIQUETA = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/>!?]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g;
+const RE_XMLNS = /\sxmlns(?::([\w.-]+))?\s*=\s*("[^"]*"|'[^']*')/g;
+// shortcut: solo mira los prefijos de los elementos, no los de atributos (los registros de la AEAT no llevan atributos con prefijo).
+const prefijo = (nombre: string) => (nombre.includes(':') ? nombre.split(':')[0] : '');
+
+type Ambito = Map<string, string>;
+
+/** Aplica una etiqueta a la pila de declaraciones xmlns en vigor; enApertura recibe el prefijo del elemento y si está declarado. */
+function paso(pila: Ambito[], m: RegExpMatchArray, enApertura?: (prefijo: string, declarado: boolean) => void): void {
+  if (m[2] === undefined) return;
+  if (m[1]) { if (pila.length > 1) pila.pop(); return; }
+  const actual = new Map(pila[pila.length - 1]);
+  for (const d of m[3].matchAll(RE_XMLNS)) actual.set(d[1] ?? '', d[2]);
+  enApertura?.(prefijo(m[2]), actual.has(prefijo(m[2])));
+  if (!m[4]) pila.push(actual);
+}
+
+/**
+ * Texto de cada elemento xml[ini, fin) como documento autónomo, tal cual llega (los bytes firmados no se tocan),
+ * con las declaraciones xmlns que hereda de sus antepasados y usa sin declarar añadidas a su etiqueta de apertura.
+ * Así se verifica una firma hecha sobre el registro suelto (especificación de firma §5) aunque llegue dentro de un sobre.
+ * rangos en orden y sin solaparse: el XML se recorre una sola vez (1000 registros en 8 MB no deben ser cuadráticos).
+ */
+export function elementosAutonomos(xml: string, rangos: Array<[number, number]>): string[] {
+  const heredadas: Ambito[] = [], pila: Ambito[] = [new Map()];
+  let k = 0;
+  for (const m of xml.matchAll(RE_ETIQUETA)) {
+    while (k < rangos.length && m.index >= rangos[k][0]) heredadas[k++] = pila[pila.length - 1];
+    if (k === rangos.length) break;
+    paso(pila, m);
+  }
+  while (k < rangos.length) heredadas[k++] = pila[pila.length - 1];
+  return rangos.map(([ini, fin], i) => {
+    const el = xml.slice(ini, fin), propia: Ambito[] = [new Map()], faltan = new Set<string>();
+    for (const m of el.matchAll(RE_ETIQUETA)) paso(propia, m, (p, declarado) => { if (!declarado && heredadas[i].has(p)) faltan.add(p); });
+    const extra = [...faltan].map((p) => ` xmlns${p ? `:${p}` : ''}=${heredadas[i].get(p)}`).join('');
+    return el.replace(/^<[^\s/>!?]+/, (nombre) => nombre + extra);
+  });
+}
+
+/** RegistroAlta / RegistroAnulacion de cada RegistroFactura del sobre, como documentos autónomos y en orden. */
+export function registrosAutonomos(xml: string): string[] {
+  return elementosAutonomos(xml, [...xml.matchAll(RE_REGISTRO)].map((b): [number, number] => [
+    b.index + b[0].search(/<(?:[\w.-]+:)?Registro(?:Alta|Anulacion)\b/),
+    b.index + b[0].search(/<\/(?:[\w.-]+:)?RegistroFactura\s*>$/),
+  ])).map((r) => r.trimEnd());
 }
 
 // --- Lectura ---------------------------------------------------------------------------------
