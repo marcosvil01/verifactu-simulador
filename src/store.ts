@@ -23,9 +23,12 @@ export interface Registro {
 export interface Eslabon { IDEmisorFactura: string; NumSerieFactura: string; FechaExpedicionFactura: string; Huella: string }
 
 /**
- * ultimo = último registro nuevo recibido; huellas = todas las recibidas (para reconocer reenvíos);
+ * ultimo = último registro nuevo recibido; huellas = las últimas MAX_HUELLAS_CADENA recibidas (para reconocer reenvíos);
  * aceptados = ya hay algún registro aceptado (la AEAT no guarda los rechazados), para el aviso 2007.
  */
+/** Tope de huellas por cadena: sin él crecían sin límite (y con --data el JSON entero se reescribe en cada envío). */
+export const MAX_HUELLAS_CADENA = 10000;
+
 export interface Cadena { ultimo: Eslabon; huellas: string[]; aceptados?: boolean }
 
 /** Registro recibido por RequerimientoSOAP: cada uno se da de alta como nuevo (SWeb §10), sin tocar los de VERI*FACTU. */

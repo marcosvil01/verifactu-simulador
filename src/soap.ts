@@ -5,7 +5,7 @@ import { camposAnulacion, cadenaHuella, camposAlta, huella, huellaAltaValida, ty
 import { resumenFirma, verificarFirma } from './firma.js';
 import { numerosDeSerie, type Informe, type LineaRequerimiento } from './informe.js';
 import type { Reloj } from './reloj.js';
-import { anotarRegistros, claveFactura, Store, type EstadoGuardado, type Registro, type Requerimiento } from './store.js';
+import { anotarRegistros, claveFactura, MAX_HUELLAS_CADENA, Store, type EstadoGuardado, type Registro, type Requerimiento } from './store.js';
 import {
   bienFormado, buscarElementos, camposIncorrectosPorRegistro, el, elementosAutonomos, fault, NS, nodo, parsear, registrosAutonomos, serializar, sobre, txt,
   validarDocumento, validarSobre, type Nodo,
@@ -285,7 +285,7 @@ function avisosCadena(reg: Nodo, ctx: Contexto, propio: Linea['id'], huellaPropi
   const cadena = ctx.store.datos.cadenas[clave];
   if (cadena?.huellas.includes(huellaPropia)) return []; // reenvío de un registro ya recibido: no es un eslabón nuevo
   const previo = cadena?.ultimo;
-  ctx.store.datos.cadenas[clave] = { ...cadena, ultimo: { ...propio, Huella: huellaPropia }, huellas: [...(cadena?.huellas ?? []), huellaPropia] };
+  ctx.store.datos.cadenas[clave] = { ...cadena, ultimo: { ...propio, Huella: huellaPropia }, huellas: [...(cadena?.huellas ?? []), huellaPropia].slice(-MAX_HUELLAS_CADENA) };
   const avisos: Aviso[] = [];
   if (txt(reg, 'Encadenamiento/PrimerRegistro') === 'S' && cadena?.aceptados) avisos.push({ codigo: 2007 });
   const ant = nodo(reg, 'Encadenamiento/RegistroAnterior');
