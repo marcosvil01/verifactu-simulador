@@ -1,6 +1,8 @@
 # verifactu-simulador
 
-Web del proyecto: https://marcosvil01.github.io/verifactu-simulador/
+**Web del proyecto:** https://marcosvil01.github.io/verifactu-simulador/ (qué hace, cómo se usa y sus límites, de un vistazo).
+
+[![Web del simulador: envío de un registro de alta y respuesta del simulador](site/share.jpg)](https://marcosvil01.github.io/verifactu-simulador/)
 
 Simulador local del servicio web VERI\*FACTU de la AEAT. Sirve para probar de principio a fin un sistema informático de facturación (SIF) sin certificado y sin llamar a la AEAT real.
 
