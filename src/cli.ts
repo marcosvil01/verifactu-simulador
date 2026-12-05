@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { leerCenso, type Censo } from './censo.js';
 import { Reloj } from './reloj.js';
-import { crearServidor, RUTA_QR, RUTA_SOAP } from './server.js';
+import { crearServidor, RUTA_QR, RUTA_QR_NOVF, RUTA_REQUERIMIENTO, RUTA_SOAP, RUTA_VALIDACION_NOVF } from './server.js';
 import { Store } from './store.js';
 
 const USO = `Uso: verifactu-simulador [--port 8080] [--host 127.0.0.1] [--data fichero.json] [--wait 60]
@@ -80,7 +80,8 @@ servidor.listen(port, values.host, () => {
   console.log(`Simulador VERI*FACTU escuchando en ${base}`);
   console.log(`  SOAP:  ${base}${RUTA_SOAP}`);
   console.log(`  QR:    ${base}${RUTA_QR}?nif=...&numserie=...&fecha=DD-MM-AAAA&importe=...`);
-  console.log(`  Admin: ${base}/_sim/records | /_sim/faults | /_sim/reset | /_sim/clock | /_sim/censo`);
+  console.log(`  NO VERI*FACTU: ${base}${RUTA_REQUERIMIENTO} | ${base}${RUTA_VALIDACION_NOVF} | ${base}${RUTA_QR_NOVF}`);
+  console.log(`  Admin: ${base}/_sim/records | /_sim/faults | /_sim/reset | /_sim/clock | /_sim/censo | /_sim/requerimientos | /_sim/eventos/verificar`);
   console.log(`  Informe: ${base}/_sim/report?formato=html`);
   if (censo) console.log(`  Censo: ${censo.size} NIF`);
   if (values.data) console.log(`  Datos: ${values.data}`);

@@ -2,16 +2,23 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { leerCenso, type Censo } from './censo.js';
 import { err } from './errores.js';
 import { Informe, numerosDeSerie } from './informe.js';
-import { validarQr } from './qr.js';
+import { verificarEventos } from './eventos.js';
+import { validarQr, validarQrNoVerifactu } from './qr.js';
 import { Reloj } from './reloj.js';
-import { procesarSoap } from './soap.js';
-import { Store } from './store.js';
+import { procesarSoap, validarRegistroNoVF } from './soap.js';
+import { nuevoRequerimiento, Store } from './store.js';
 import { fault } from './xml.js';
 
 /** Misma ruta que el puerto SistemaVerifactu del WSDL oficial (SistemaFacturacion.wsdl). */
 export const RUTA_SOAP = '/wlpl/TIKE-CONT/ws/SistemaFacturacion/VerifactuSOAP';
+/** Misma ruta que el puerto sfRequerimiento del WSDL: remisión de un SIF NO VERI*FACTU bajo requerimiento. */
+export const RUTA_REQUERIMIENTO = '/wlpl/TIKE-CONT/ws/SistemaFacturacion/RequerimientoSOAP';
+/** Validación individual de un registro NO VERI*FACTU (doc. 0.2 §1 y opciones.js del cliente de pruebas de la AEAT). */
+export const RUTA_VALIDACION_NOVF = '/wlpl/TIKE-CONT/ws/SistemaFacturacion/ValRegistroNoVF';
 /** Misma ruta que el servicio de cotejo de QR de la AEAT. */
 export const RUTA_QR = '/wlpl/TIKE-CONT/ValidarQR';
+export const RUTA_QR_NOVF = '/wlpl/TIKE-CONT/ValidarQRNoVerifactu';
+const RE_REF = /^[A-Za-z0-9]{1,18}$/;
 const LIMITE_CUERPO = 8 * 1024 * 1024; // 1000 registros ocupan unos 3-4 MB
 const HOSTS_LOCALES = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
@@ -57,29 +64,67 @@ export function crearServidor(opts: OpcionesServidor = {}): Server & Simulador {
     if (loopback && !HOSTS_LOCALES.has(nombre)) return enviar(403, 'text/plain; charset=utf-8', 'Host no permitido');
     if (req.headers.origin !== undefined && origenDe(req.headers.origin) !== host) return enviar(403, 'text/plain; charset=utf-8', 'Origin no permitido');
 
-    if (url.pathname === RUTA_SOAP) {
+    const requerimiento = url.pathname === RUTA_REQUERIMIENTO;
+    if (url.pathname === RUTA_SOAP || requerimiento || url.pathname === RUTA_VALIDACION_NOVF) {
       if (req.method !== 'POST') return xml(500, fault('env:Client', `Codigo[4135].${err(4135).texto}`));
+      if (url.pathname === RUTA_VALIDACION_NOVF) {
+        const cuerpo = await leerCuerpo(req);
+        if (cuerpo === null) return demasiadoGrande(res);
+        const r = await validarRegistroNoVF(cuerpo, { reloj, censo: censo.actual });
+        return xml(r.status, r.body);
+      }
       const cuerpo = await leerCuerpo(req);
       if (cuerpo === null) return demasiadoGrande(res);
       const f = tomarFallo((x) => x.type !== 'error'); // los 'error' solo los consume RegFactu
       if (f?.type === 'delay') await new Promise((r) => setTimeout(r, f.ms));
-      if (f?.type === 'http' || f?.type === 'soap-fault') informe.falloInyectado(f.type, numerosDeSerie(cuerpo), reloj.ahora());
+      if (f?.type === 'http' || f?.type === 'soap-fault') informe.falloInyectado(f.type, numerosDeSerie(cuerpo), reloj.ahora(), requerimiento);
       if (f?.type === 'http') return enviar(f.status, 'text/plain; charset=utf-8', `Error HTTP ${f.status} simulado`);
       if (f?.type === 'soap-fault') return xml(500, fault('env:Server', f.faultstring ?? 'Error técnico simulado'));
       const forzar = () => { const e = tomarFallo((x) => x.type === 'error'); return e?.type === 'error' ? e.code : undefined; };
-      const r = await procesarSoap(cuerpo, store, { tiempoEspera, forzar, reloj, censo: censo.actual, informe });
+      const r = await procesarSoap(cuerpo, store, { tiempoEspera, forzar, reloj, censo: censo.actual, informe, requerimiento });
       return xml(r.status, r.body);
     }
 
-    if (url.pathname === RUTA_QR && req.method === 'GET') {
-      const r = validarQr(url.searchParams, store);
+    if ((url.pathname === RUTA_QR || url.pathname === RUTA_QR_NOVF) && req.method === 'GET') {
+      const r = url.pathname === RUTA_QR ? validarQr(url.searchParams, store) : validarQrNoVerifactu(url.searchParams);
       return enviar(r.status, r.tipo, r.body);
     }
 
     // --- Administración del simulador (no existe en la AEAT) ---
-    // Exigir JSON obliga al navegador a hacer preflight CORS, que este servidor nunca concede (DELETE siempre lo hace).
-    if (url.pathname.startsWith('/_sim/') && (req.method === 'POST' || req.method === 'PUT') && !/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
-      return enviar(415, 'text/plain; charset=utf-8', 'Content-Type debe ser application/json');
+    // Exigir JSON (o XML) obliga al navegador a hacer preflight CORS, que este servidor nunca concede (DELETE siempre lo hace).
+    const eventos = url.pathname === '/_sim/eventos/verificar';
+    const tipoAdmin = eventos ? /^(application|text)\/xml\b/i : /^application\/json\b/i;
+    if (url.pathname.startsWith('/_sim/') && (req.method === 'POST' || req.method === 'PUT') && !tipoAdmin.test(req.headers['content-type'] ?? '')) {
+      return enviar(415, 'text/plain; charset=utf-8', `Content-Type debe ser ${eventos ? 'application/xml o text/xml' : 'application/json'}`);
+    }
+    if (eventos && req.method === 'POST') {
+      const cuerpo = await leerCuerpo(req);
+      if (cuerpo === null) return demasiadoGrande(res);
+      const r = await verificarEventos(cuerpo);
+      return typeof r === 'string' ? json(400, { error: r }) : json(200, r);
+    }
+    if (url.pathname === '/_sim/requerimientos') {
+      const reqs = store.datos.requerimientos;
+      if (req.method === 'GET') return json(200, Object.entries(reqs).map(([ref, r]) => ({ ref, ...r, cadenas: undefined })));
+      if (req.method === 'DELETE') {
+        const ref = url.searchParams.get('ref');
+        if (ref === null) store.datos.requerimientos = {};
+        else if (store.requerimiento(ref)) delete reqs[ref];
+        else return json(404, { error: `No existe el requerimiento ${ref}` });
+        store.guardar();
+        return json(200, { ok: true });
+      }
+      if (req.method === 'POST') {
+        const cuerpo = await leerCuerpo(req);
+        if (cuerpo === null) return demasiadoGrande(res);
+        const ref = (leerJson(cuerpo) as { ref?: unknown } | undefined)?.ref;
+        if (typeof ref !== 'string' || !RE_REF.test(ref)) return json(400, { error: 'Envía {"ref": "..."}: de 1 a 18 letras o cifras (RefRequerimiento, TextMax18Type; 4133 si no es alfanumérica)' });
+        if (store.requerimiento(ref)) return json(200, { ok: true, ref });
+        if (Object.keys(reqs).length >= 10000) return json(400, { error: 'Como mucho 10000 requerimientos' });
+        reqs[ref] = nuevoRequerimiento(reloj.ahora().toISOString());
+        store.guardar();
+        return json(201, { ok: true, ref });
+      }
     }
     if (url.pathname === '/_sim/records' && req.method === 'GET') return json(200, Object.values(store.datos.registros));
     if (url.pathname === '/_sim/reset' && req.method === 'POST') {
