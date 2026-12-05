@@ -213,6 +213,15 @@ describe('revisión: errores sintácticos por registro (Validaciones §3.1 punto
     expect(store.datos.registros[`${NIF}|V-2|01-12-2026`]).toBeUndefined();
   });
 
+  test('un RegistroFactura comentado antes de los reales no mueve el 1100 a otra línea', async () => {
+    const xml = regFactu([alta({ num: 'V-3' }).xml, alta({ num: 'V-4', importe: '121.001' }).xml])
+      .replace('<sum:RegistroFactura>', `<!--<sum:RegistroFactura>${alta({ num: 'V-0' }).xml}</sum:RegistroFactura>--><sum:RegistroFactura>`);
+    const r = await enviar(xml);
+    expect(r.estados).toEqual(['Correcto', 'Incorrecto']);
+    expect(r.codigos).toEqual([undefined, '1100']);
+    expect(txt(r.lineas[1], 'DescripcionErrorRegistro')).toBe('Valor o tipo incorrecto del campo: ImporteTotal');
+  });
+
   test('un valor incorrecto en la Cabecera sigue rechazando el envío completo (4102)', async () => {
     const r = await procesarSoap(regFactu([alta({ num: 'V-3' }).xml]).replace('<sum1:NIF>89890001K</sum1:NIF></sum1:ObligadoEmision>', '<sum1:NIF>8989</sum1:NIF></sum1:ObligadoEmision>'), store, { tiempoEspera: 60 });
     expect(r.status).toBe(500);

@@ -60,7 +60,6 @@ export async function validar(xml: { fileName: string; contents: string }[], tip
   }
 }
 
-const RE_REGISTRO = /<(?:[\w.-]+:)?RegistroFactura\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?RegistroFactura\s*>/g;
 // RegistroFactura mínimo y válido, para comprobar el resto del sobre (Cabecera) por separado.
 const SONDA = `<lr:RegistroFactura xmlns:lr="${BASE}SuministroLR.xsd" xmlns:sf="${BASE}SuministroInformacion.xsd"><sf:RegistroAnulacion><sf:IDVersion>1.0</sf:IDVersion>`
   + '<sf:IDFactura><sf:IDEmisorFacturaAnulada>A00000000</sf:IDEmisorFacturaAnulada><sf:NumSerieFacturaAnulada>X</sf:NumSerieFacturaAnulada><sf:FechaExpedicionFacturaAnulada>01-01-2025</sf:FechaExpedicionFacturaAnulada></sf:IDFactura>'
@@ -81,13 +80,13 @@ const CAMPOS_IDFACTURA = new Set([
 ]);
 
 export async function camposIncorrectosPorRegistro(xml: string): Promise<Map<number, string> | null> {
-  const bloques = [...xml.matchAll(RE_REGISTRO)];
+  const bloques = buscarElementos(xml, (n) => n === 'RegistroFactura', 1000); // sin los comentados: mismos índices que el parser
   if (bloques.length === 0 || bloques.length > 1000) return null;
-  const ini = bloques[0].index, ult = bloques[bloques.length - 1], fin = ult.index + ult[0].length;
+  const ini = bloques[0][0], fin = bloques[bloques.length - 1][1];
   const con = (registro: string) => xml.slice(0, ini) + registro + xml.slice(fin);
   const r = await validar([
     { fileName: 'cabecera.xml', contents: con(SONDA) },
-    ...bloques.map((b, i) => ({ fileName: `r${i}.xml`, contents: con(b[0]) })),
+    ...bloques.map(([a, b], i) => ({ fileName: `r${i}.xml`, contents: con(xml.slice(a, b)) })),
   ]);
   const campos = new Map<number, string>();
   for (const e of r.errors) {
