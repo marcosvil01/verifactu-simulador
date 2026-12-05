@@ -1,5 +1,5 @@
 // Constructores de sobres SOAP con la misma forma que los ejemplos del manual del servicio web (prefijos sum/sum1).
-import { camposAlta, camposAnulacion, huella } from '../src/hash.js';
+import { camposAlta, camposAnulacion, camposEvento, huella } from '../src/hash.js';
 
 export const NIF = '89890001K';
 const NS_SUM = 'https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tike/cont/ws/SuministroLR.xsd';
@@ -61,11 +61,40 @@ export function anulacion(o: { num: string; fecha?: string; anterior?: Anterior;
 
 const sobre = (cuerpo: string) => `<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sum="${NS_SUM}" xmlns:sum1="${NS_SUM1}"><soapenv:Header/><soapenv:Body>${cuerpo}</soapenv:Body></soapenv:Envelope>`;
 
-export function regFactu(registros: string[], nif = NIF): string {
+export function regFactu(registros: string[], nif = NIF, extraCabecera = ''): string {
   return sobre('<sum:RegFactuSistemaFacturacion><sum:Cabecera><sum1:ObligadoEmision><sum1:NombreRazon>Empresa de prueba SL</sum1:NombreRazon>'
-    + `<sum1:NIF>${nif}</sum1:NIF></sum1:ObligadoEmision></sum:Cabecera>`
+    + `<sum1:NIF>${nif}</sum1:NIF></sum1:ObligadoEmision>${extraCabecera}</sum:Cabecera>`
     + registros.map((r) => `<sum:RegistroFactura>${r}</sum:RegistroFactura>`).join('')
     + '</sum:RegFactuSistemaFacturacion>');
+}
+
+/** Envío a RequerimientoSOAP (SWeb, anexo III): RemisionRequerimiento en la Cabecera. */
+export function requerimiento(registros: string[], o: { ref?: string; fin?: boolean } = {}): string {
+  return regFactu(registros, NIF, `<sum1:RemisionRequerimiento><sum1:RefRequerimiento>${o.ref ?? 'REQ1'}</sum1:RefRequerimiento>`
+    + `${o.fin ? '<sum1:FinRequerimiento>S</sum1:FinRequerimiento>' : ''}</sum1:RemisionRequerimiento>`);
+}
+
+/** El registro con su xmlns en la raíz: así se firma suelto (especificación de firma §5) y se mete luego en el sobre. */
+export const suelto = (registro: string) => registro.replace(/^<sum1:(RegistroAlta|RegistroAnulacion)>/, `<sum1:$1 xmlns:sum1="${NS_SUM1}">`);
+
+const NS_EV = 'https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tike/cont/ws/EventosSIF.xsd';
+
+/** RegistroEvento (EventosSIF.xsd) sin firmar, con su HuellaEvento calculada salvo que se fuerce otra. */
+export function evento(o: { tipo: string; fecha: string; anterior?: { tipo: string; fecha: string; huella: string }; huella?: string }): { xml: string; huella: string } {
+  const h = o.huella ?? huella(camposEvento({
+    NIFProductor: NIF, IdSistemaInformatico: '77', Version: '1.0', NumeroInstalacion: '1', NIFObligado: NIF,
+    TipoEvento: o.tipo, HuellaEventoAnterior: o.anterior?.huella, FechaHoraHusoGenEvento: o.fecha,
+  }));
+  const enc = o.anterior
+    ? `<ev:EventoAnterior><ev:TipoEvento>${o.anterior.tipo}</ev:TipoEvento><ev:FechaHoraHusoGenEvento>${o.anterior.fecha}</ev:FechaHoraHusoGenEvento><ev:HuellaEvento>${o.anterior.huella}</ev:HuellaEvento></ev:EventoAnterior>`
+    : '<ev:PrimerEvento>S</ev:PrimerEvento>';
+  const xml = `<ev:RegistroEvento xmlns:ev="${NS_EV}"><ev:IDVersion>1.0</ev:IDVersion><ev:Evento>`
+    + `<ev:SistemaInformatico><ev:NombreRazon>Proveedor SIF</ev:NombreRazon><ev:NIF>${NIF}</ev:NIF><ev:IdSistemaInformatico>77</ev:IdSistemaInformatico>`
+    + '<ev:Version>1.0</ev:Version><ev:NumeroInstalacion>1</ev:NumeroInstalacion></ev:SistemaInformatico>'
+    + `<ev:ObligadoEmision><ev:NombreRazon>Empresa de prueba SL</ev:NombreRazon><ev:NIF>${NIF}</ev:NIF></ev:ObligadoEmision>`
+    + `<ev:FechaHoraHusoGenEvento>${o.fecha}</ev:FechaHoraHusoGenEvento><ev:TipoEvento>${o.tipo}</ev:TipoEvento>`
+    + `<ev:Encadenamiento>${enc}</ev:Encadenamiento><ev:TipoHuella>01</ev:TipoHuella><ev:HuellaEvento>${h}</ev:HuellaEvento></ev:Evento></ev:RegistroEvento>`;
+  return { xml, huella: h };
 }
 
 export function consulta(ejercicio: string, periodo: string, extra = ''): string {
