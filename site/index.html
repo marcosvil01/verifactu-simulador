@@ -163,6 +163,8 @@
 
   /* one button height on the page: the hero's call is drawn like the nav's and the close's */
   .hero--triptych .hero__cta .btn { height: var(--btn-h); padding-inline: var(--s-5); font-size: var(--t-body); }
+  /* two calls (local and browser), one under the other in the right column */
+  .hero--triptych .hero__cta { flex-direction: column; align-items: stretch; gap: var(--s-3); }
 
   /* a dark window on a lit frame: the stage hands the window the page's own ink, not the lit ground's */
   .frame--lit > .stage { --ink: var(--p-ink); --muted: var(--p-muted); }
@@ -250,6 +252,7 @@
       <div class="nav__item nav__item--wide"><a class="nav__link" href="#informe">Informe</a></div>
       <div class="nav__item"><a class="nav__link" href="#arranque">Arranque</a></div>
       <div class="nav__item"><a class="nav__link" href="#limites">Límites</a></div>
+      <div class="nav__item"><a class="nav__link" href="probador/">Probador</a></div>
       <div class="nav__item"><a class="nav__link" href="guia/">Guía</a></div>
       <div class="nav__item"><a class="nav__link" href="docs/">Documentación</a></div>
     </nav>
@@ -352,7 +355,7 @@
           </div>
         </div>
       </div>
-      <div class="span-3 start-10 hero__cta"><a class="btn btn--primary" href="#arranque">Arrancar en local</a></div>
+      <div class="span-3 start-10 hero__cta"><a class="btn btn--primary" href="#arranque">Arrancar en local</a><a class="btn btn--secondary" href="probador/">Probar en el navegador</a></div>
     </div></div>
   </section>
 
@@ -774,7 +777,7 @@ expect(informe.resultado).toBe('apto');</pre>
         </div>
         <div class="span-2 footer__col"><h3>Simulador</h3><ul><li><a href="#envio">Envío y respuesta</a></li><li><a href="#fallos">Fallos y reloj</a></li><li><a href="#validacion">Validación</a></li><li><a href="#noverifactu">NO VERI*FACTU</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Pruebas</h3><ul><li><a href="#informe">Informe</a></li><li><a href="#arranque">Arranque</a></li><li><a href="#limites">Límites</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Proyecto</h3><ul><li><a href="guia/">Guía</a></li><li><a href="docs/">Documentación</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador/blob/main/LICENSE">Licencia</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador">GitHub</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Proyecto</h3><ul><li><a href="probador/">Probador</a></li><li><a href="guia/">Guía</a></li><li><a href="docs/">Documentación</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador/blob/main/LICENSE">Licencia</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador">GitHub</a></li></ul></div>
       </div>
       <div class="footer__legal">
         <span>&copy; 2026 verifactu-simulador · Apache-2.0</span>

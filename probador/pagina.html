@@ -1,0 +1,69 @@
+<main id="contenido" class="pb">
+  <div class="wrap">
+    <header class="pb-head">
+      <p class="t-label muted">Probador</p>
+      <h1>Prueba el simulador en tu navegador</h1>
+      <p class="t-lead">Elige un ejemplo, cámbialo si quieres y envíalo. El simulador corre entero en esta página: nada sale a la AEAT ni a ningún servidor.</p>
+      <p class="pb-aviso"><strong>No es oficial ni está avalado por la AEAT.</strong> En el navegador la firma XAdES solo se detecta: una firma presente cuenta como válida sin verificarla. Al recargar la página se pierde todo. Para probar tu SIF de verdad, <a href="../#arranque">arranca el simulador</a> en tu máquina.</p>
+    </header>
+
+    <div class="pb-grid">
+      <section class="ui ui-panel pb-panel" aria-labelledby="pb-pet-h">
+        <div class="pb-panel__head">
+          <h2 id="pb-pet-h">Petición</h2>
+          <label class="pb-campo"><span>Ejemplo</span><select id="pb-ejemplo"></select></label>
+        </div>
+        <p class="pb-nota" id="pb-nota"></p>
+        <div class="pb-linea">
+          <label class="sr-only" for="pb-metodo">Método</label>
+          <select id="pb-metodo"><option>POST</option><option>GET</option><option>PUT</option><option>DELETE</option></select>
+          <label class="sr-only" for="pb-ruta">Ruta</label>
+          <input id="pb-ruta" type="text" spellcheck="false" autocomplete="off">
+        </div>
+        <label class="sr-only" for="pb-cuerpo">Cuerpo de la petición</label>
+        <textarea id="pb-cuerpo" spellcheck="false" autocomplete="off"></textarea>
+        <div class="pb-acciones">
+          <label class="pb-campo"><span>Fallo en el próximo envío</span>
+            <select id="pb-fallo">
+              <option value="">Ninguno</option>
+              <option value="http">HTTP 503</option>
+              <option value="fault">SOAP Fault</option>
+              <option value="error">Rechazo con 1100</option>
+            </select>
+          </label>
+          <button class="btn btn--primary" id="pb-enviar" type="button">Enviar</button>
+        </div>
+      </section>
+
+      <section class="ui ui-panel pb-panel" aria-labelledby="pb-res-h">
+        <div class="pb-panel__head">
+          <h2 id="pb-res-h">Respuesta</h2>
+          <span class="pb-chip" id="pb-estado" role="status"></span>
+        </div>
+        <pre class="pb-respuesta" tabindex="0"><code id="pb-respuesta">Envía una petición para ver la respuesta.</code></pre>
+      </section>
+    </div>
+
+    <section class="ui ui-panel pb-panel pb-informe" aria-labelledby="pb-inf-h">
+      <div class="pb-panel__head">
+        <h2 id="pb-inf-h">Informe de conformidad</h2>
+        <span class="pb-chip" id="pb-resultado" role="status"></span>
+        <label class="pb-campo pb-espera"><span>TiempoEsperaEnvio</span>
+          <select id="pb-espera">
+            <option value="0">0 s (para probar rápido)</option>
+            <option value="60">60 s (como la AEAT)</option>
+          </select>
+        </label>
+        <button class="btn btn--secondary" id="pb-reiniciar" type="button">Reiniciar simulador</button>
+      </div>
+      <p class="pb-nota" id="pb-resumen"></p>
+      <div class="pb-tabla" tabindex="0">
+        <table>
+          <thead><tr><th scope="col">Nivel</th><th scope="col">Comprobación</th><th scope="col">Casos</th></tr></thead>
+          <tbody id="pb-filas"></tbody>
+        </table>
+      </div>
+      <p class="pb-nota">El mismo informe que da <code>GET /_sim/report</code>. Con 60 s, dos envíos seguidos dentro del minuto suspenden el control de flujo, como exige la Orden HAC/1177/2024, art. 16.2. <a href="../docs/#informe-de-conformidad">Cómo se calcula</a>.</p>
+    </section>
+  </div>
+</main>

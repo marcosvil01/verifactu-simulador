@@ -1,6 +1,6 @@
 # verifactu-simulador
 
-**Web del proyecto:** https://marcosvil01.github.io/verifactu-simulador/ (qué hace, cómo se usa y sus límites, de un vistazo).
+**Web del proyecto:** https://marcosvil01.github.io/verifactu-simulador/ (qué hace, cómo se usa y sus límites, de un vistazo). Para probarlo sin instalar nada, el **probador**: https://marcosvil01.github.io/verifactu-simulador/probador/ (el simulador corre en tu navegador; la firma XAdES solo se detecta, no se verifica).
 
 [![Web del simulador: envío de un registro de alta y respuesta del simulador](site/share.jpg)](https://marcosvil01.github.io/verifactu-simulador/)
 

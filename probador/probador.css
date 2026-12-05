@@ -1,0 +1,68 @@
+/* probador page (scripts/build-probador.mjs): the landing's tokens and panels, set as a two-pane tool.
+   No kit file is changed; this file only adds the page's own rules. */
+
+.pb { padding: calc(var(--nav) + var(--s-8)) 0 var(--s-9); }
+.pb-head { display: grid; gap: var(--s-4); max-width: 820px; margin-bottom: var(--s-7); }
+.pb-head h1 { font-size: var(--t-h2); line-height: 1.1; }
+.pb-aviso {
+  max-width: 72ch; padding: var(--s-4) var(--s-5); border: 1px solid var(--line-strong); border-left: 2px solid var(--accent);
+  border-radius: var(--r-sm); background: var(--surface); font-size: var(--t-small); line-height: 1.55; color: var(--muted);
+}
+.pb-aviso strong { color: var(--ink); font-weight: 500; }
+.pb-aviso a, .pb-nota a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+
+.pb-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-5); }
+@media (min-width: 1024px) { .pb-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; } }
+
+.pb-panel { display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-5); min-width: 0; font-size: 14px; }
+.pb-panel h2 { font-size: var(--t-card); line-height: 1.2; color: var(--u-ink); margin-right: auto; }
+.pb-panel__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); }
+.pb-informe { margin-top: var(--s-5); }
+
+.pb-campo { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--u-muted); max-width: 100%; min-width: 0; }
+.pb-campo > select { flex: 1 1 auto; min-width: 0; }
+.pb-panel :is(select, input, textarea) {
+  min-height: 40px; padding: 0 var(--s-3); border: 1px solid var(--u-line); border-radius: var(--r-sm);
+  background: var(--u-fill); color: var(--u-ink); font: inherit;
+}
+.pb-panel select { padding-right: var(--s-6); max-width: 100%; }
+.pb-panel :is(select, input, textarea), .pb-respuesta, .pb-tabla { color-scheme: dark; }
+.pb-panel :is(select, input, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pb-linea { display: flex; gap: var(--s-2); }
+.pb-linea input { flex: 1; min-width: 0; font: 400 13px/1 var(--font-mono); }
+.pb-panel textarea {
+  min-height: 420px; flex: 1; padding: var(--s-3); resize: vertical; white-space: pre; overflow: auto; tab-size: 2;
+  font: 400 12.5px/1.55 var(--font-mono);
+}
+.pb-panel textarea:disabled { opacity: .55; }
+.pb-acciones { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.pb-nota { color: var(--u-muted); line-height: 1.5; }
+.pb-nota code { font: 400 0.92em var(--font-mono); color: var(--u-ink); }
+
+.pb-respuesta {
+  flex: 1; min-height: 420px; max-height: 70vh; margin: 0; padding: var(--s-3); overflow: auto;
+  border: 1px solid var(--u-line); border-radius: var(--r-sm); background: var(--u-fill);
+  font: 400 12.5px/1.55 var(--font-mono); color: var(--u-text-2, var(--u-ink)); white-space: pre;
+}
+
+.pb-chip { padding: 2px 8px; border-radius: 4px; background: var(--u-fill-2); color: var(--u-ink); font: 500 13px/1.6 var(--font-mono); }
+.pb-chip:empty { display: none; }
+.pb-chip[data-tono="ok"] { background: var(--u-accent); color: var(--u-accent-ink, #0f1f10); }
+.pb-chip[data-tono="fallo"] { background: color-mix(in oklab, #d92d20 30%, var(--u-fill-2)); }
+.pb-chip[data-tono="aviso"] { background: color-mix(in oklab, #d9a520 28%, var(--u-fill-2)); }
+
+.pb-tabla { overflow-x: auto; }
+.pb-tabla table { width: 100%; border-collapse: collapse; }
+.pb-tabla :is(th, td) { padding: 9px var(--s-3); text-align: left; border-bottom: 1px solid var(--u-line); vertical-align: top; }
+.pb-tabla thead th { color: var(--u-muted); font-weight: 400; }
+.pb-tabla td:first-child { width: 72px; font-family: var(--font-mono); color: var(--u-muted); }
+.pb-tabla td:last-child, .pb-tabla th:last-child { width: 64px; text-align: right; font-family: var(--font-mono); }
+.pb-tabla tr[data-nivel="fallo"] td:first-child { color: #ff8a7f; }
+.pb-tabla tr[data-nivel="aviso"] td:first-child { color: #e8c36a; }
+.pb-tabla td[title] { cursor: help; }
+
+@media (max-width: 639px) {
+  .pb-panel { padding: var(--s-4); }
+  .pb-panel textarea, .pb-respuesta { min-height: 300px; }
+  .pb-acciones .btn, .pb-panel__head .pb-campo, .pb-panel__head .btn { width: 100%; }
+}
