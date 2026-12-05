@@ -59,6 +59,15 @@ node dist/cli.js --port 8080 --data datos.json --wait 60
 
 | Opción | Por defecto | Qué hace |
 |---|---|---|
+Con Docker, sin instalar Node:
+
+```sh
+docker build -t verifactu-simulador .
+docker run --rm -p 127.0.0.1:8080:8080 verifactu-simulador            # admite las mismas opciones: --wait 0 --censo ...
+```
+
+Dentro del contenedor escucha en `0.0.0.0`, así que la comprobación de `Host` contra DNS rebinding no se aplica: publica el puerto **solo en 127.0.0.1** como en el ejemplo. Para `--censo` o `--data`, monta el fichero con `-v`.
+
 | `--port` | 8080 | Puerto HTTP |
 | `--host` | 127.0.0.1 | Interfaz. Pon `0.0.0.0` solo si el SIF corre en otra máquina o contenedor |
 | `--data` | (en memoria) | Guarda el estado en ese JSON y lo recupera al arrancar |
