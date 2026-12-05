@@ -127,6 +127,15 @@
   .kv--wide .kv__row { grid-template-columns: 136px minmax(0, 1fr); }
   .rep__res--no { background: var(--u-fill-2); color: var(--u-ink); }
   .kv__note { padding: 0 14px 14px; color: var(--u-muted); }
+  /* la tabla VERI*FACTU / NO VERI*FACTU de la portada */
+  .cmp { width: 100%; font-size: 13px; overflow-x: auto; }
+  .cmp table { width: 100%; border-collapse: collapse; }
+  .cmp th, .cmp td { padding: 10px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--u-line); }
+  .cmp thead th { background: var(--u-fill); color: var(--u-ink); font-weight: 500; }
+  .cmp tbody th { color: var(--u-muted); font-weight: 400; width: 30%; }
+  .cmp td { color: var(--u-ink); }
+  .cmp tr:last-child > * { border-bottom: 0; }
+  @media (max-width: 479px) { .cmp th, .cmp td { padding: 8px 8px; } }
   /* «[simulador]» es el prefijo real de las respuestas, no texto de relleno: sin el aviso rojo del kit */
   [data-placeholder]:not(img) { outline: none; }
   /* nombres de servicio largos: en un móvil el valor va debajo del nombre, no se sale */
@@ -241,6 +250,7 @@
       <div class="nav__item nav__item--wide"><a class="nav__link" href="#informe">Informe</a></div>
       <div class="nav__item"><a class="nav__link" href="#arranque">Arranque</a></div>
       <div class="nav__item"><a class="nav__link" href="#limites">Límites</a></div>
+      <div class="nav__item"><a class="nav__link" href="guia/">Guía</a></div>
       <div class="nav__item"><a class="nav__link" href="docs/">Documentación</a></div>
     </nav>
     <div class="nav__actions">
@@ -344,6 +354,37 @@
       </div>
       <div class="span-3 start-10 hero__cta"><a class="btn btn--primary" href="#arranque">Arrancar en local</a></div>
     </div></div>
+  </section>
+
+  <section class="section" id="que-es" aria-labelledby="que-es-h" style="--hm: 1.5">
+    <div class="wrap">
+      <div class="grid fill">
+        <div class="span-5 stack-5">
+          <h2 id="que-es-h">Qué es VERI*FACTU</h2>
+          <p class="t-lead">Por cada factura, el programa de facturación genera un registro con una huella encadenada al anterior, y la factura lleva un QR. Así ninguna venta se borra sin dejar rastro.</p>
+          <p>La norma (Real Decreto 1007/2023 y Orden HAC/1177/2024) permite dos modalidades: enviar cada registro a la AEAT en el momento, o guardarlos firmados y remitirlos solo si la AEAT los pide. El simulador prueba las dos.</p>
+          <p><a class="link" href="guia/">Leer la guía: qué exige cada modalidad y cómo integrarla</a></p>
+        </div>
+        <div class="frame frame--split frame--fill span-6 start-7" data-visual data-fx="fluted-glass" data-fx-seed="1007" data-fx-params='{"speed":0,"calm":0.6,"calmX":0.5,"calmY":0.5}'>
+          <div class="stage stage--fade-b"><div class="at-rise" style="--w:560px;--ay:max(48px, 50% - 190px)">
+          <div class="ui ui-panel cmp" style="width:560px" role="region" aria-label="Diferencias entre VERI*FACTU y NO VERI*FACTU" tabindex="0">
+            <table>
+              <thead><tr><th scope="col"><span class="sr-only">Aspecto</span></th><th scope="col">VERI*FACTU</th><th scope="col">NO VERI*FACTU</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Envío a la AEAT</th><td>Cada registro, en el momento</td><td>Solo si hay requerimiento</td></tr>
+                <tr><th scope="row">Huella y cadena</th><td>Sí</td><td>Sí</td></tr>
+                <tr><th scope="row">Firma XAdES</th><td>No se exige</td><td>Obligatoria</td></tr>
+                <tr><th scope="row">Registro de eventos</th><td>No</td><td>Sí, con resumen cada 6 horas</td></tr>
+                <tr><th scope="row">Errores de negocio</th><td>Rechazan el registro</td><td>Admisibles, salvo NIF o IDOtro</td></tr>
+                <tr><th scope="row">Leyenda en la factura</th><td>«VERI*FACTU»</td><td>Ninguna</td></tr>
+                <tr><th scope="row">Cotejo del QR</th><td>Encontrada o no encontrada</td><td>Siempre «No contrastable»</td></tr>
+              </tbody>
+            </table>
+          </div>
+          </div></div>
+        </div>
+      </div>
+    </div>
   </section>
 
   <section class="section" id="envio" aria-labelledby="envio-h">
@@ -733,7 +774,7 @@ expect(informe.resultado).toBe('apto');</pre>
         </div>
         <div class="span-2 footer__col"><h3>Simulador</h3><ul><li><a href="#envio">Envío y respuesta</a></li><li><a href="#fallos">Fallos y reloj</a></li><li><a href="#validacion">Validación</a></li><li><a href="#noverifactu">NO VERI*FACTU</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Pruebas</h3><ul><li><a href="#informe">Informe</a></li><li><a href="#arranque">Arranque</a></li><li><a href="#limites">Límites</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Proyecto</h3><ul><li><a href="docs/">Documentación</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador/blob/main/LICENSE">Licencia</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador">GitHub</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Proyecto</h3><ul><li><a href="guia/">Guía</a></li><li><a href="docs/">Documentación</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador/blob/main/LICENSE">Licencia</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador">GitHub</a></li></ul></div>
       </div>
       <div class="footer__legal">
         <span>&copy; 2026 verifactu-simulador · Apache-2.0</span>
