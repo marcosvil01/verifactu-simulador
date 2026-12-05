@@ -105,7 +105,13 @@ export function crearServidor(opts: OpcionesServidor = {}): Server & Simulador {
     }
     if (url.pathname === '/_sim/requerimientos') {
       const reqs = store.datos.requerimientos;
-      if (req.method === 'GET') return json(200, Object.entries(reqs).map(([ref, r]) => ({ ref, ...r, cadenas: undefined })));
+      if (req.method === 'GET') {
+        // Lista: solo recuentos. ?ref=X: el detalle de uno, con sus registros.
+        const ref = url.searchParams.get('ref');
+        if (ref === null) return json(200, Object.entries(reqs).map(([r, d]) => ({ ref: r, ...d, cadenas: undefined, registros: d.registros.length + (d.noGuardados ?? 0) })));
+        const d = store.requerimiento(ref);
+        return d ? json(200, { ref, ...d, cadenas: undefined }) : json(404, { error: `No existe el requerimiento ${ref}` });
+      }
       if (req.method === 'DELETE') {
         const ref = url.searchParams.get('ref');
         if (ref === null) store.datos.requerimientos = {};

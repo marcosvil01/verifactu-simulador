@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { nuevoRequerimiento, Store } from '../src/store.js';
+import { anotarRegistros, nuevoRequerimiento, Store, type RegistroRequerimiento } from '../src/store.js';
 
 const fichero = () => join(mkdtempSync(join(tmpdir(), 'vf-store-')), 'datos.json');
 
@@ -33,4 +33,17 @@ test('ficheros sin requerimientos (versiones anteriores) se cargan; los requerim
   s.guardar();
   expect(new Store(antiguo).requerimiento('REQ1')).toMatchObject({ envios: 0, registros: [] });
   expect(new Store(antiguo).requerimiento('toString')).toBeUndefined();
+});
+
+test('registros por requerimiento con tope: el resto solo se cuenta', () => {
+  const req = nuevoRequerimiento('2026-12-01T00:00:00.000Z');
+  const r = (n: number) => Array.from({ length: n }, (_, i): RegistroRequerimiento => ({
+    IDEmisorFactura: 'A', NumSerieFactura: String(i), FechaExpedicionFactura: '01-12-2026', TipoOperacion: 'Alta', estado: 'Correcto', firma: 'ausente', timestamp: '',
+  }));
+  anotarRegistros(req, r(3), 5);
+  anotarRegistros(req, r(4), 5);
+  expect(req.registros).toHaveLength(5);
+  expect(req.noGuardados).toBe(2);
+  anotarRegistros(req, r(1), 5);
+  expect(req.noGuardados).toBe(3);
 });

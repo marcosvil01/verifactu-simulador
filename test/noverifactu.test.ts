@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { crearServidor, RUTA_QR_NOVF, RUTA_REQUERIMIENTO, RUTA_SOAP, RUTA_VALIDACION_NOVF } from '../src/server.js';
 import { nodo, parsear, txt, validarDocumento, validarSobre, type Nodo } from '../src/xml.js';
 import { certificado, firmar } from './firma-helpers.js';
-import { alta, anulacion, consulta, evento, NIF, regFactu, requerimiento, suelto } from './helpers.js';
+import { alta, anulacion, consulta, evento, NIF, NS_SUM1, regFactu, requerimiento, suelto } from './helpers.js';
 
 const servidor = crearServidor({ tiempoEspera: 30 });
 let base = '';
@@ -107,9 +107,7 @@ describe('RequerimientoSOAP: registros', () => {
     expect(await (await admin('GET', 'records')).json()).toHaveLength(1);
     // Reenviar el mismo registro en el requerimiento: cada uno se da de alta como nuevo (SWeb §10)
     expect((await reg(RUTA_REQUERIMIENTO, requerimiento([firmado(alta({ num: 'R-1' }).xml)]))).estados).toEqual(['Correcto']);
-    const [req] = await (await admin('GET', 'requerimientos')).json() as Array<{ ref: string; registros: unknown[]; envios: number }>;
-    expect(req).toMatchObject({ ref: 'REQ1', envios: 2 });
-    expect(req.registros).toHaveLength(2);
+    expect(await (await admin('GET', 'requerimientos')).json()).toMatchObject([{ ref: 'REQ1', envios: 2, registros: 2 }]);
   });
 
   test('errores de negocio admitidos (AceptadoConErrores) salvo los de NIF; la huella sigue siendo 2000', async () => {
@@ -171,7 +169,7 @@ describe('RequerimientoSOAP: registros', () => {
     expect(req.cerrado).toBeTypeOf('string');
     // reset: la referencia se queda (es configuración), lo recibido se borra
     await admin('POST', 'reset', {});
-    expect(await (await admin('GET', 'requerimientos')).json()).toMatchObject([{ ref: 'REQ1', envios: 0, registros: [] }]);
+    expect(await (await admin('GET', 'requerimientos')).json()).toMatchObject([{ ref: 'REQ1', envios: 0, registros: 0 }]);
   });
 
   test('el informe de un SIF solo VERI*FACTU no cambia: sin comprobaciones NO VERI*FACTU', async () => {
@@ -180,6 +178,42 @@ describe('RequerimientoSOAP: registros', () => {
     expect(inf.comprobaciones.map((x) => x.id)).toEqual(['controlFlujo', 'huella', 'cadena', 'envioRechazado', 'importes', 'rechazos', 'sinSubsanar', 'duplicados', 'anulacionesInexistentes', 'reenviosTrasFallo']);
     expect(inf.noVerifactu).toMatchObject({ requerimientos: { recibidos: 0, cerrados: 0 }, totales: { peticiones: 0 } });
     expect(inf.totales).toMatchObject({ peticiones: 1, registros: 1 });
+  });
+});
+
+describe('RequerimientoSOAP: casos de la revisión', () => {
+  beforeEach(async () => { await admin('POST', 'requerimientos', { ref: 'REQ1' }); });
+
+  test('un RegistroFactura firmado y comentado antes de uno sin firma no desplaza la firma', async () => {
+    const [b1, otro] = encadenadas('B-1', 'B-0');
+    const xml = requerimiento([b1]).replace('<sum:RegistroFactura>', `<!--<sum:RegistroFactura>${firmado(otro)}</sum:RegistroFactura>--><sum:RegistroFactura>`);
+    const r = await reg(RUTA_REQUERIMIENTO, xml);
+    expect(r.estados).toEqual(['Correcto']);
+    expect(r.descripciones[0]).toMatch(/^\[simulador\] Firma ausente/);
+  });
+
+  test('el mismo registro dos veces en un envío: las dos Correcto, sin 3000, igual que en envíos separados', async () => {
+    const [a] = encadenadas('D-1');
+    const sinPrevio = anulacion({ num: 'D-1', sinRegistroPrevio: true, anterior: undefined }).xml;
+    const r = await reg(RUTA_REQUERIMIENTO, requerimiento([firmado(a), firmado(a)]));
+    expect(r.estados).toEqual(['Correcto', 'Correcto']);
+    expect(r.body).not.toContain('RegistroDuplicado');
+    // Anulación «sin registro previo» de una factura ya recibida en el requerimiento: tampoco 3000.
+    const an = await reg(RUTA_REQUERIMIENTO, requerimiento([firmado(a), sinPrevio]));
+    expect(an.codigos).not.toContain('3000');
+  });
+
+  test('RefRequerimiento vacía: 4125 (simulado; el XSD la admite)', async () => {
+    expect(await post(RUTA_REQUERIMIENTO, requerimiento([alta({ num: 'E-1' }).xml], { ref: '' }))).toContain('Codigo[4125]');
+  });
+
+  test('GET /_sim/requerimientos da recuentos; ?ref= el detalle', async () => {
+    await reg(RUTA_REQUERIMIENTO, requerimiento([firmado(encadenadas('G-1')[0])]));
+    expect(await (await admin('GET', 'requerimientos')).json()).toMatchObject([{ ref: 'REQ1', envios: 1, registros: 1 }]);
+    const detalle = await (await admin('GET', 'requerimientos?ref=REQ1')).json() as { registros: unknown[] };
+    expect(detalle.registros).toHaveLength(1);
+    expect(detalle).not.toHaveProperty('cadenas');
+    expect((await admin('GET', 'requerimientos?ref=NOEXISTE')).status).toBe(404);
   });
 });
 
@@ -259,6 +293,10 @@ describe('ValRegistroNoVF', () => {
     const soap = await validar(`<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body>${sinFirma.replace(/^<\?xml[^>]*\?>/, '')}</soapenv:Body></soapenv:Envelope>`);
     expect(soap.soap).toBe(true);
     expect(txt(soap.resp, 'RespuestaValidacion/EstadoRegistro')).toBe('Correcto');
+    // Comentario, instrucción y espacios antes del registro en Body: se saltan (antes daba un 4102 falso).
+    const comentado = await validar(`<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sum1="${NS_SUM1}"><soapenv:Body>
+ <!-- registro --> <?pi x?>${sinFirma.replace(/^<?xml[^>]*?>/, '').replace(/ xmlns:sum1="[^"]+"/, '')}</soapenv:Body></soapenv:Envelope>`);
+    expect(txt(comentado.resp, 'RespuestaValidacion/EstadoRegistro')).toBe('Correcto');
   });
 });
 

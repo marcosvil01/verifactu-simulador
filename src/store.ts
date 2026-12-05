@@ -42,6 +42,8 @@ export interface Requerimiento {
   envios: number;
   enviosTrasCierre: number;
   registros: RegistroRequerimiento[];
+  /** Registros recibidos que no se guardan en registros por pasar de MAX_REGISTROS_REQUERIMIENTO. */
+  noGuardados?: number;
   /** Cadenas de los registros de este requerimiento: separadas de las de VERI*FACTU (SWeb §6.6). */
   cadenas: Record<string, Cadena>;
 }
@@ -68,6 +70,16 @@ function cargar(fichero: string): Datos {
   if (!valido) throw new Error(`El fichero de datos ${fichero} no es un estado válido del simulador (¿truncado o de otro programa?). Bórralo o usa otro --data.`);
   const datos = d as unknown as Datos;
   return { ...datos, requerimientos: datos.requerimientos ?? {} };
+}
+
+/** Tope de registros guardados por requerimiento: con --data el JSON entero se reescribe en cada envío. */
+export const MAX_REGISTROS_REQUERIMIENTO = 10000;
+
+/** Guarda los registros de un envío hasta el tope; del resto solo cuenta cuántos son. */
+export function anotarRegistros(req: Requerimiento, nuevos: RegistroRequerimiento[], max = MAX_REGISTROS_REQUERIMIENTO): void {
+  const caben = Math.max(0, max - req.registros.length);
+  req.registros.push(...nuevos.slice(0, caben));
+  if (nuevos.length > caben) req.noGuardados = (req.noGuardados ?? 0) + nuevos.length - caben;
 }
 
 export const nuevoRequerimiento = (creado: string): Requerimiento => ({ creado, envios: 0, enviosTrasCierre: 0, registros: [], cadenas: {} });

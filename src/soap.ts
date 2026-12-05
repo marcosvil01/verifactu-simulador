@@ -5,9 +5,9 @@ import { camposAnulacion, cadenaHuella, camposAlta, huella, huellaAltaValida, ty
 import { resumenFirma, verificarFirma } from './firma.js';
 import { numerosDeSerie, type Informe, type LineaRequerimiento } from './informe.js';
 import type { Reloj } from './reloj.js';
-import { claveFactura, Store, type EstadoGuardado, type Registro, type Requerimiento } from './store.js';
+import { anotarRegistros, claveFactura, Store, type EstadoGuardado, type Registro, type Requerimiento } from './store.js';
 import {
-  bienFormado, camposIncorrectosPorRegistro, el, elementosAutonomos, fault, NS, nodo, parsear, registrosAutonomos, serializar, sobre, txt,
+  bienFormado, buscarElementos, camposIncorrectosPorRegistro, el, elementosAutonomos, fault, NS, nodo, parsear, registrosAutonomos, serializar, sobre, txt,
   validarDocumento, validarSobre, type Nodo,
 } from './xml.js';
 
@@ -100,7 +100,7 @@ function rechazoCabecera(cab: Nodo, censo: Censo | undefined, req?: Store): { co
   if (req) {
     if ('RemisionVoluntaria' in cab) return { codigo: 4127, detalle: '' }; // puede llegar vacío: <RemisionVoluntaria/>
     const ref = refRequerimiento(cab);
-    if (ref === undefined) return { codigo: 4125, detalle: '' };
+    if (!ref) return { codigo: 4125, detalle: ref === '' ? '[simulador] RefRequerimiento vacía.' : '' }; // vacía: el XSD la admite (sin minLength); se trata como ausente
     if (!/^[A-Za-z0-9]+$/.test(ref)) return { codigo: 4133, detalle: '' };
     if (!req.requerimiento(ref)) return { codigo: 4122, detalle: '[simulador] La referencia no existe: dala de alta con POST /_sim/requerimientos.' };
   }
@@ -168,7 +168,9 @@ function registrar(peticion: Nodo, store: Store, opts: OpcionesSoap & { ahora: D
     if (admitido) linea.estado = 'AceptadoConErrores';
     if (aplicar && linea.estado !== 'Incorrecto') aplicar(linea);
     if (req) {
-      const d = verificarFirma(crudos[i] ?? '', { nifs: [nif, linea.id.IDEmisorFactura], fecha: txt(reg, 'FechaHoraHusoGenRegistro') });
+      const crudo = crudos[i] ?? '';
+      const d = mismaFactura(crudo, linea.id) ? verificarFirma(crudo, { nifs: [nif, linea.id.IDEmisorFactura], fecha: txt(reg, 'FechaHoraHusoGenRegistro') })
+        : { estado: 'no valida' as const, problemas: ['no se ha podido localizar en el sobre el texto firmado de este registro (su IDFactura no coincide).'], avisos: [] };
       linea.nota = resumenFirma(d) || undefined;
       firmas.push({ firma: d.estado, notaFirma: linea.nota ?? '', admitido });
     }
@@ -184,7 +186,7 @@ function registrar(peticion: Nodo, store: Store, opts: OpcionesSoap & { ahora: D
     req.envios++;
     if (trasCierre) req.enviosTrasCierre++;
     else if (txt(cab, 'RemisionRequerimiento/FinRequerimiento') === 'S') req.cerrado = ctx.ts;
-    req.registros.push(...lineas.map((l, i) => ({
+    anotarRegistros(req, lineas.map((l, i) => ({
       ...l.id, TipoOperacion: l.op.TipoOperacion, estado: l.estado, codigoError: l.error?.codigo, firma: firmas[i].firma, timestamp: ctx.ts,
     })));
     store.guardar();
@@ -214,6 +216,13 @@ function registrar(peticion: Nodo, store: Store, opts: OpcionesSoap & { ahora: D
     + lineas.map((l) => lineaXml(l)).join('')
     + '</sfR:RespuestaRegFactuSistemaFacturacion>';
   return { status: 200, body: sobre(cuerpo) };
+}
+
+/** El texto en el que se verifica la firma es el del registro de la línea (mismo IDFactura). */
+function mismaFactura(crudo: string, id: Linea['id']): boolean {
+  const doc = parsear(crudo), alta = nodo(doc, 'RegistroAlta'), r = alta ?? nodo(doc, 'RegistroAnulacion'), s = alta ? '' : 'Anulada';
+  return txt(r, `IDFactura/IDEmisorFactura${s}`) === id.IDEmisorFactura && txt(r, `IDFactura/NumSerieFactura${s}`) === id.NumSerieFactura
+    && txt(r, `IDFactura/FechaExpedicionFactura${s}`) === id.FechaExpedicionFactura;
 }
 
 /** Registro que no cumple el XSD en el valor de un campo: Incorrecto 1100, sin validación de negocio. */
@@ -313,7 +322,7 @@ function evaluarAlta(alta: Nodo, ctx: Contexto): Evaluacion {
   const subs = txt(alta, 'Subsanacion'), rp = txt(alta, 'RechazoPrevio');
   const base: Linea = { id, op: { TipoOperacion: 'Alta', Subsanacion: subs, RechazoPrevio: rp }, refExterna: txt(alta, 'RefExterna'), estado: 'Correcto' };
   const clave = claveFactura(id.IDEmisorFactura, id.NumSerieFactura, id.FechaExpedicionFactura);
-  const previo = ctx.store.datos.registros[clave];
+  const previo = ctx.sinHistorial ? undefined : ctx.store.datos.registros[clave]; // cada registro es nuevo: ni en el mismo envío hay duplicados
   const declarada = txt(alta, 'Huella') ?? '';
   const datos: DatosAlta = {
     ...id, TipoFactura: txt(alta, 'TipoFactura')!, CuotaTotal: txt(alta, 'CuotaTotal')!, ImporteTotal: txt(alta, 'ImporteTotal')!,
@@ -406,7 +415,7 @@ function evaluarAnulacion(an: Nodo, ctx: Contexto): Evaluacion {
   const srp = txt(an, 'SinRegistroPrevio');
   const base: Linea = { id, op: { TipoOperacion: 'Anulacion', RechazoPrevio: txt(an, 'RechazoPrevio'), SinRegistroPrevio: srp }, refExterna: txt(an, 'RefExterna'), estado: 'Correcto' };
   const clave = claveFactura(id.IDEmisorFactura, id.NumSerieFactura, id.FechaExpedicionFactura);
-  const previo = ctx.store.datos.registros[clave];
+  const previo = ctx.sinHistorial ? undefined : ctx.store.datos.registros[clave];
   const declarada = txt(an, 'Huella') ?? '';
 
   // Anexo 6.2: anulación normal exige registro previo; "sin registro previo" exige que no exista.
@@ -459,10 +468,9 @@ export async function validarRegistroNoVF(xml: string, opts: { reloj?: Reloj; ce
 
   let registro = xml;
   if (soap) {
-    const body = /<(?:[\w.-]+:)?Body\b(?:[^>"']|"[^"]*"|'[^']*')*>/.exec(xml), cierre = xml.search(/<\/(?:[\w.-]+:)?Body\s*>/);
-    const ini = body ? xml.indexOf('<', body.index + body[0].length) : -1;
-    if (ini < 0 || ini >= cierre) return errorFormato(err(4102), 'El sobre SOAP no trae RegistroAlta ni RegistroAnulacion en Body.');
-    registro = elementosAutonomos(xml, [[ini, cierre]])[0].trimEnd();
+    const hijos = buscarElementos(xml, (_, padre) => padre === 'Body', 1);
+    if (hijos.length !== 1) return errorFormato(err(4102), 'Body debe traer un solo elemento: RegistroAlta o RegistroAnulacion.');
+    registro = elementosAutonomos(xml, hijos)[0];
   }
   const xsd = await validarDocumento(registro, 'registro');
   if (!xsd.valido) return errorFormato(err(xsd.errores.some((e) => e.startsWith('parser error')) ? 4103 : 4102), xsd.errores.slice(0, 3).join(' | '));
