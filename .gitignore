@@ -2,3 +2,9 @@ node_modules/
 dist/
 *.log
 sim-data*.json
+site/.taste-skill/
+site/shots/
+.taste-skill/
+shots/
+chrome-check/
+chrome-gate/
