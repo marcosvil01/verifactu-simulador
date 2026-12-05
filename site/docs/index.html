@@ -363,7 +363,7 @@ docker run --rm -p 127.0.0.1:8080:8080 verifactu-simulador            # admite l
 <tr><td><code>GET /_sim/report</code></td><td>Informe de conformidad en JSON (<code>?formato=html</code> para verlo en el navegador)</td></tr>
 <tr><td><code>GET</code> / <code>POST</code> / <code>DELETE /_sim/clock</code></td><td>Hora del simulador. <code>{&quot;now&quot;: &quot;2026-12-01T10:00:00+01:00&quot;}</code> la pone y el reloj sigue corriendo; con <code>&quot;fijo&quot;: true</code> se congela. <code>{&quot;offsetMs&quot;: 86400000}</code> la adelanta. <code>DELETE</code> vuelve a la real</td></tr>
 <tr><td><code>GET</code> / <code>PUT</code> / <code>DELETE /_sim/censo</code></td><td>Censo simulado (lista <code>[{&quot;nif&quot;, &quot;nombre&quot;}]</code>, como mucho 10000; cada NIF debe tener bien la letra o dígito de control)</td></tr>
-<tr><td><code>GET</code> / <code>POST</code> / <code>DELETE /_sim/requerimientos</code></td><td>Referencias de requerimiento que «existen en la AEAT» (ver <a href="#modo-no-verifactu">Modo NO VERI*FACTU</a>). <code>POST {&quot;ref&quot;: &quot;REQ1&quot;}</code> da una de alta; <code>DELETE</code> las borra todas y <code>DELETE ?ref=REQ1</code>, una</td></tr>
+<tr><td><code>GET</code> / <code>POST</code> / <code>DELETE /_sim/requerimientos</code></td><td>Referencias de requerimiento que «existen en la AEAT» (ver <a href="#modo-no-verifactu">Modo NO VERI*FACTU</a>). <code>POST {&quot;ref&quot;: &quot;REQ1&quot;}</code> da una de alta; <code>GET</code> lista cada una con recuentos y <code>GET ?ref=REQ1</code> da su detalle, con los registros recibidos; <code>DELETE</code> las borra todas y <code>DELETE ?ref=REQ1</code>, una</td></tr>
 <tr><td><code>POST /_sim/eventos/verificar</code></td><td>Comprueba un lote exportado de registros de evento (cuerpo XML)</td></tr>
 </tbody></table></div>
 <p><code>reset</code> borra registros, cadenas, fallos, el informe y lo recibido en cada requerimiento, pero no el censo, el reloj ni las referencias de requerimiento: son configuración.</p>
@@ -424,7 +424,7 @@ curl -X POST localhost:8080/_sim/eventos/verificar -H &quot;Content-Type: applic
 <div class="ui ui-panel dx-table" data-cols="2" tabindex="0"><table>
 <thead><tr><th scope="col">Caso</th><th scope="col">Código</th></tr></thead>
 <tbody>
-<tr><td>Sin <code>RemisionRequerimiento</code></td><td>4125</td></tr>
+<tr><td>Sin <code>RemisionRequerimiento</code>, o con <code>RefRequerimiento</code> vacía (<strong>simulado</strong>)</td><td>4125</td></tr>
 <tr><td><code>RefRequerimiento</code> con algo que no sea letras o cifras</td><td>4133</td></tr>
 <tr><td><code>RefRequerimiento</code> que no está dada de alta en <code>/_sim/requerimientos</code> («deberá existir en la AEAT»)</td><td>4122 (<strong>relación simulada</strong>)</td></tr>
 <tr><td><code>RemisionVoluntaria</code> en un requerimiento</td><td>4127</td></tr>
@@ -432,7 +432,7 @@ curl -X POST localhost:8080/_sim/eventos/verificar -H &quot;Content-Type: applic
 </tbody></table></div>
 <p>Con censo simulado, además, los mismos 4104 / 4116 / 4117 / 4123 / 4124 que en VERI*FACTU.</p>
 </li>
-<li><p><strong>Almacén aparte.</strong> La AEAT gestiona los dos servicios en sistemas distintos, «sin compartición de los registros de facturación remitidos entre ellos» (SWeb §6.6). Lo recibido por requerimiento no sale en <code>/_sim/records</code>, en <code>ConsultaFactu</code> ni en <code>ValidarQR</code>, y no choca con los registros VERI*FACTU. Se ve en <code>GET /_sim/requerimientos</code>.</p>
+<li><p><strong>Almacén aparte.</strong> La AEAT gestiona los dos servicios en sistemas distintos, «sin compartición de los registros de facturación remitidos entre ellos» (SWeb §6.6). Lo recibido por requerimiento no sale en <code>/_sim/records</code>, en <code>ConsultaFactu</code> ni en <code>ValidarQR</code>, y no choca con los registros VERI*FACTU. Se ve en <code>GET /_sim/requerimientos?ref=…</code>, que guarda como mucho 10000 registros por requerimiento: del resto solo cuenta cuántos llegan (<code>noGuardados</code>).</p>
 </li>
 <li><p><strong>Cada registro es nuevo</strong>: «se darán de alta como un registro nuevo en la AEAT, independientemente de si son registros de alta o anulación» (SWeb §10). No hay 3000 (duplicado) ni 3002 (anulación o subsanación de un registro inexistente).</p>
 </li>
@@ -453,7 +453,7 @@ curl -X POST localhost:8080/_sim/eventos/verificar -H &quot;Content-Type: applic
 <li>que el certificado estaba en vigor en la fecha del registro (<code>FechaHoraHusoGenRegistro</code>) y en <code>SigningTime</code> (§3);</li>
 <li>que el sujeto del certificado lleva el NIF del obligado o del emisor. Si no lo lleva es solo un aviso: puede ser de un representante, apoderado o colaborador social.</li>
 </ul>
-<p>La firma se comprueba sobre el registro como documento propio, tal como se firmó (§5). Si el sobre declara el prefijo del registro (<code>sum1</code>) y el registro no, se le añade esa declaración antes de verificar.</p>
+<p>La firma se comprueba sobre el registro como documento propio, tal como se firmó (§5). Si el sobre declara el prefijo del registro (<code>sum1</code>) y el registro no, se le añade esa declaración antes de verificar. Los comentarios del sobre no cuentan; si el texto localizado no tiene el <code>IDFactura</code> de la línea, la firma sale «no válida» con ese motivo.</p>
 <p>El resultado va al final de <code>DescripcionErrorRegistro</code> como <code>[simulador] Firma ausente…</code> o <code>[simulador] Firma no válida: …</code>, <strong>sin código y sin cambiar <code>EstadoRegistro</code></strong>, y cuenta en el informe. Con la firma válida y sin avisos no se añade nada.</p>
 <h3 id="valregistronovf">ValRegistroNoVF<a class="dx-anchor" href="#valregistronovf" aria-label="Enlace a esta sección">#</a></h3>
 <p>El servicio de validación de registros «No VERI*FACTU» (doc. 0.2): valida un solo <code>RegistroAlta</code> o <code>RegistroAnulacion</code> contra <code>SuministroInformacion.xsd</code> y las reglas de negocio, «sin guardar ningún tipo de información», y no valida la firma (§1 y §4.3). Responde con <code>RespuestaValRegistNoVeriFactu.xsd</code>:</p>
@@ -552,11 +552,13 @@ curl -X POST localhost:8080/_sim/eventos/verificar -H &quot;Content-Type: applic
 <h3 id="no-verifactu-lo-simulado">NO VERI*FACTU: lo simulado<a class="dx-anchor" href="#no-verifactu-lo-simulado" aria-label="Enlace a esta sección">#</a></h3>
 <ul>
 <li><strong>Referencias de requerimiento.</strong> El simulador no sabe qué requerimientos «existen en la AEAT»: valen las dadas de alta en <code>/_sim/requerimientos</code>. Que una referencia desconocida dé el 4122 («el valor del campo RefRequerimiento es incorrecto») es una deducción. <code>reset</code> no borra las referencias.</li>
+<li><strong><code>RefRequerimiento</code> vacía.</strong> El XSD la admite (<code>TextMax18Type</code> no tiene longitud mínima); se trata como ausente: 4125 («obligatorio»).</li>
+<li><strong>Tope de 10000 registros guardados por requerimiento</strong> (propio del simulador, para que el fichero de <code>--data</code> no crezca sin límite). Los envíos siguientes se procesan y se cuentan igual.</li>
 <li><strong>Orden de los errores de cabecera</strong> (4127, 4125, 4133, 4122 y luego el censo): no está publicado.</li>
 <li><strong>4129, 4130 y 4131 no se implementan.</strong> El 4129 («FinRequerimiento es obligatorio») contradice el XSD (<code>minOccurs=&quot;0&quot;</code>) y el diseño de registro («si no se informa […] valor N»). El 4131 («valor de FinRequerimiento incorrecto») no tiene caso: el XSD ya limita el campo a S/N y otro valor da 4102. El 4130 (<code>FinRequerimiento</code> en <code>VerifactuSOAP</code>) no se alcanza: va dentro de <code>RemisionRequerimiento</code>, que antes da 4126.</li>
 <li><strong>Envíos después de <code>FinRequerimiento=S</code>.</strong> La AEAT no dice qué hace con ellos. Se aceptan y el informe los anota como aviso. Tampoco se cierra un requerimiento por plazo.</li>
 <li><strong>Qué errores son «de identificación de NIF o IdOtro».</strong> La AEAT no publica la lista: se tratan así los códigos cuyo texto oficial en <code>errores.properties</code> menciona NIF o IDOtro. De los que comprueba el simulador: 1108, 1110, 1188 y 1193.</li>
-<li><strong>Encadenamiento en requerimientos.</strong> Cada requerimiento lleva su propia cadena, con el mismo 2003 simulado de VERI*FACTU (<code>RegistroAnterior</code> distinto del último recibido). El mismo registro enviado dos veces en un requerimiento se acepta las dos veces; la AEAT no lo documenta.</li>
+<li><strong>Encadenamiento en requerimientos.</strong> Cada requerimiento lleva su propia cadena, con el mismo 2003 simulado de VERI*FACTU (<code>RegistroAnterior</code> distinto del último recibido). El mismo registro enviado dos veces en un requerimiento, en el mismo envío o en dos, se acepta las dos veces (sin 3000 ni <code>RegistroDuplicado</code>); la AEAT no lo documenta.</li>
 <li><strong>Respuesta de RequerimientoSOAP.</strong> La AEAT no publica ningún ejemplo. La <code>Cabecera</code> se devuelve como llega, con <code>RemisionRequerimiento</code> («Cabecera equivalente a la enviada», SWeb §6.4.4). <code>TiempoEsperaEnvio</code> es el de <code>--wait</code> y no se hace cumplir ni cuenta en el informe: no se sabe si la AEAT aplica el control de flujo a los requerimientos.</li>
 <li><strong>Firma.</strong> La AEAT no publica cómo valida la firma ni ningún código para ella, y su servicio de validación no la comprueba. Por eso el resultado es un diagnóstico <code>[simulador]</code> sin código que no cambia <code>EstadoRegistro</code>, y en el informe una firma ausente o no válida es un fallo. No hay cadena de confianza (lista TSL de la UE), revocación (OCSP/CRL), certificado «cualificado» ni apoderamientos: se confía en el certificado de <code>KeyInfo</code>, así que la firma demuestra integridad, no autoría. De la política de la AGE solo se comparan el OID y su <code>DigestValue</code>.</li>
 <li><strong>ValRegistroNoVF.</strong><ul>

@@ -112,7 +112,7 @@ curl -X POST -H "Content-Type: text/xml; charset=UTF-8" \
 | `GET /_sim/report` | Informe de conformidad en JSON (`?formato=html` para verlo en el navegador) |
 | `GET` / `POST` / `DELETE /_sim/clock` | Hora del simulador. `{"now": "2026-12-01T10:00:00+01:00"}` la pone y el reloj sigue corriendo; con `"fijo": true` se congela. `{"offsetMs": 86400000}` la adelanta. `DELETE` vuelve a la real |
 | `GET` / `PUT` / `DELETE /_sim/censo` | Censo simulado (lista `[{"nif", "nombre"}]`, como mucho 10000; cada NIF debe tener bien la letra o dígito de control) |
-| `GET` / `POST` / `DELETE /_sim/requerimientos` | Referencias de requerimiento que «existen en la AEAT» (ver [Modo NO VERI\*FACTU](#modo-no-verifactu)). `POST {"ref": "REQ1"}` da una de alta; `DELETE` las borra todas y `DELETE ?ref=REQ1`, una |
+| `GET` / `POST` / `DELETE /_sim/requerimientos` | Referencias de requerimiento que «existen en la AEAT» (ver [Modo NO VERI\*FACTU](#modo-no-verifactu)). `POST {"ref": "REQ1"}` da una de alta; `GET` lista cada una con recuentos y `GET ?ref=REQ1` da su detalle, con los registros recibidos; `DELETE` las borra todas y `DELETE ?ref=REQ1`, una |
 | `POST /_sim/eventos/verificar` | Comprueba un lote exportado de registros de evento (cuerpo XML) |
 
 `reset` borra registros, cadenas, fallos, el informe y lo recibido en cada requerimiento, pero no el censo, el reloj ni las referencias de requerimiento: son configuración.
@@ -188,14 +188,14 @@ curl -X POST localhost:8080/_sim/eventos/verificar -H "Content-Type: application
 
   | Caso | Código |
   |---|---|
-  | Sin `RemisionRequerimiento` | 4125 |
+  | Sin `RemisionRequerimiento`, o con `RefRequerimiento` vacía (**simulado**) | 4125 |
   | `RefRequerimiento` con algo que no sea letras o cifras | 4133 |
   | `RefRequerimiento` que no está dada de alta en `/_sim/requerimientos` («deberá existir en la AEAT») | 4122 (**relación simulada**) |
   | `RemisionVoluntaria` en un requerimiento | 4127 |
   | `RemisionRequerimiento` en `VerifactuSOAP` | 4126 |
 
   Con censo simulado, además, los mismos 4104 / 4116 / 4117 / 4123 / 4124 que en VERI\*FACTU.
-- **Almacén aparte.** La AEAT gestiona los dos servicios en sistemas distintos, «sin compartición de los registros de facturación remitidos entre ellos» (SWeb §6.6). Lo recibido por requerimiento no sale en `/_sim/records`, en `ConsultaFactu` ni en `ValidarQR`, y no choca con los registros VERI\*FACTU. Se ve en `GET /_sim/requerimientos`.
+- **Almacén aparte.** La AEAT gestiona los dos servicios en sistemas distintos, «sin compartición de los registros de facturación remitidos entre ellos» (SWeb §6.6). Lo recibido por requerimiento no sale en `/_sim/records`, en `ConsultaFactu` ni en `ValidarQR`, y no choca con los registros VERI\*FACTU. Se ve en `GET /_sim/requerimientos?ref=…`, que guarda como mucho 10000 registros por requerimiento: del resto solo cuenta cuántos llegan (`noGuardados`).
 - **Cada registro es nuevo**: «se darán de alta como un registro nuevo en la AEAT, independientemente de si son registros de alta o anulación» (SWeb §10). No hay 3000 (duplicado) ni 3002 (anulación o subsanación de un registro inexistente).
 - **Errores admisibles.** «Todos los errores provocados por validaciones de negocio se marcarán como errores admisibles […] con la única excepción de las validaciones asociadas a la identificación de `<NIF>` o `<IdOtro>`» (*Validaciones y errores* §4.3.2). Un 1112 (fecha futura) sale `AceptadoConErrores` con su código; un 1108 o un 1193 sigue `Incorrecto`. Un valor fuera del XSD sigue siendo `Incorrecto` 1100: no es una validación de negocio. La huella (2000) y el encadenamiento (2002, 2003, 2007, 2008) se comprueban igual que en VERI\*FACTU, pero con la cadena de cada requerimiento.
 - **Varios envíos por requerimiento.** El último lleva `FinRequerimiento=S` (SWeb, anexo III), que cierra el requerimiento.
@@ -212,7 +212,7 @@ La firma es obligatoria fuera de VERI\*FACTU (Orden HAC/1177/2024, art. 14). En 
 - que el certificado estaba en vigor en la fecha del registro (`FechaHoraHusoGenRegistro`) y en `SigningTime` (§3);
 - que el sujeto del certificado lleva el NIF del obligado o del emisor. Si no lo lleva es solo un aviso: puede ser de un representante, apoderado o colaborador social.
 
-La firma se comprueba sobre el registro como documento propio, tal como se firmó (§5). Si el sobre declara el prefijo del registro (`sum1`) y el registro no, se le añade esa declaración antes de verificar.
+La firma se comprueba sobre el registro como documento propio, tal como se firmó (§5). Si el sobre declara el prefijo del registro (`sum1`) y el registro no, se le añade esa declaración antes de verificar. Los comentarios del sobre no cuentan; si el texto localizado no tiene el `IDFactura` de la línea, la firma sale «no válida» con ese motivo.
 
 El resultado va al final de `DescripcionErrorRegistro` como `[simulador] Firma ausente…` o `[simulador] Firma no válida: …`, **sin código y sin cambiar `EstadoRegistro`**, y cuenta en el informe. Con la firma válida y sin avisos no se añade nada.
 
@@ -323,11 +323,13 @@ Es una herramienta local de pruebas, sin autenticación.
 ### NO VERI\*FACTU: lo simulado
 
 - **Referencias de requerimiento.** El simulador no sabe qué requerimientos «existen en la AEAT»: valen las dadas de alta en `/_sim/requerimientos`. Que una referencia desconocida dé el 4122 («el valor del campo RefRequerimiento es incorrecto») es una deducción. `reset` no borra las referencias.
+- **`RefRequerimiento` vacía.** El XSD la admite (`TextMax18Type` no tiene longitud mínima); se trata como ausente: 4125 («obligatorio»).
+- **Tope de 10000 registros guardados por requerimiento** (propio del simulador, para que el fichero de `--data` no crezca sin límite). Los envíos siguientes se procesan y se cuentan igual.
 - **Orden de los errores de cabecera** (4127, 4125, 4133, 4122 y luego el censo): no está publicado.
 - **4129, 4130 y 4131 no se implementan.** El 4129 («FinRequerimiento es obligatorio») contradice el XSD (`minOccurs="0"`) y el diseño de registro («si no se informa […] valor N»). El 4131 («valor de FinRequerimiento incorrecto») no tiene caso: el XSD ya limita el campo a S/N y otro valor da 4102. El 4130 (`FinRequerimiento` en `VerifactuSOAP`) no se alcanza: va dentro de `RemisionRequerimiento`, que antes da 4126.
 - **Envíos después de `FinRequerimiento=S`.** La AEAT no dice qué hace con ellos. Se aceptan y el informe los anota como aviso. Tampoco se cierra un requerimiento por plazo.
 - **Qué errores son «de identificación de NIF o IdOtro».** La AEAT no publica la lista: se tratan así los códigos cuyo texto oficial en `errores.properties` menciona NIF o IDOtro. De los que comprueba el simulador: 1108, 1110, 1188 y 1193.
-- **Encadenamiento en requerimientos.** Cada requerimiento lleva su propia cadena, con el mismo 2003 simulado de VERI\*FACTU (`RegistroAnterior` distinto del último recibido). El mismo registro enviado dos veces en un requerimiento se acepta las dos veces; la AEAT no lo documenta.
+- **Encadenamiento en requerimientos.** Cada requerimiento lleva su propia cadena, con el mismo 2003 simulado de VERI\*FACTU (`RegistroAnterior` distinto del último recibido). El mismo registro enviado dos veces en un requerimiento, en el mismo envío o en dos, se acepta las dos veces (sin 3000 ni `RegistroDuplicado`); la AEAT no lo documenta.
 - **Respuesta de RequerimientoSOAP.** La AEAT no publica ningún ejemplo. La `Cabecera` se devuelve como llega, con `RemisionRequerimiento` («Cabecera equivalente a la enviada», SWeb §6.4.4). `TiempoEsperaEnvio` es el de `--wait` y no se hace cumplir ni cuenta en el informe: no se sabe si la AEAT aplica el control de flujo a los requerimientos.
 - **Firma.** La AEAT no publica cómo valida la firma ni ningún código para ella, y su servicio de validación no la comprueba. Por eso el resultado es un diagnóstico `[simulador]` sin código que no cambia `EstadoRegistro`, y en el informe una firma ausente o no válida es un fallo. No hay cadena de confianza (lista TSL de la UE), revocación (OCSP/CRL), certificado «cualificado» ni apoderamientos: se confía en el certificado de `KeyInfo`, así que la firma demuestra integridad, no autoría. De la política de la AGE solo se comparan el OID y su `DigestValue`.
 - **ValRegistroNoVF.**
