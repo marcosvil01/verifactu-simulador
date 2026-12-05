@@ -244,9 +244,17 @@
 <li class="dx-toc__d2"><a href="#cómo-apuntar-tu-sif-al-simulador">Cómo apuntar tu SIF al simulador</a></li>
 <li class="dx-toc__d2"><a href="#administración-e-inyección-de-fallos">Administración e inyección de fallos</a></li>
 <li class="dx-toc__d2"><a href="#informe-de-conformidad">Informe de conformidad</a></li>
+<li class="dx-toc__d2"><a href="#modo-no-verifactu">Modo NO VERI*FACTU</a></li>
+<li class="dx-toc__d3"><a href="#requerimientosoap">RequerimientoSOAP</a></li>
+<li class="dx-toc__d3"><a href="#firma-de-los-registros">Firma de los registros</a></li>
+<li class="dx-toc__d3"><a href="#valregistronovf">ValRegistroNoVF</a></li>
+<li class="dx-toc__d3"><a href="#validarqrnoverifactu">ValidarQRNoVerifactu</a></li>
+<li class="dx-toc__d3"><a href="#registro-de-eventos">Registro de eventos</a></li>
+<li class="dx-toc__d3"><a href="#informe-no-verifactu">Informe NO VERI*FACTU</a></li>
 <li class="dx-toc__d2"><a href="#uso-en-github-actions">Uso en GitHub Actions</a></li>
 <li class="dx-toc__d2"><a href="#seguridad-y-límites">Seguridad y límites</a></li>
 <li class="dx-toc__d2"><a href="#qué-se-simula-y-qué-no">Qué se simula y qué no</a></li>
+<li class="dx-toc__d3"><a href="#no-verifactu-lo-simulado">NO VERI*FACTU: lo simulado</a></li>
 <li class="dx-toc__d2"><a href="#desarrollo">Desarrollo</a></li>
 <li class="dx-toc__d2"><a href="#fuentes">Fuentes</a></li>
 <li class="dx-toc__d3"><a href="#esquemas-en-schemas">Esquemas en <code>schemas/</code></a></li>
@@ -304,6 +312,8 @@
 </li>
 <li><p><strong>Cotejo de QR</strong>: <code>GET /wlpl/TIKE-CONT/ValidarQR?nif=…&amp;numserie=…&amp;fecha=DD-MM-AAAA&amp;importe=…</code> (añade <code>&amp;formato=json</code> para respuesta JSON). Responde «Encontrada» / «No encontrada» y los errores de parámetros 1001–1004 y 2001–2006 de la especificación del QR.</p>
 </li>
+<li><p><strong>Modo NO VERI*FACTU</strong>: respuesta a requerimientos (<code>RequerimientoSOAP</code>), validación de un registro suelto (<code>ValRegistroNoVF</code>), cotejo de QR «No contrastable», comprobación de la firma XAdES de los registros y del registro de eventos. Ver <a href="#modo-no-verifactu">Modo NO VERI*FACTU</a>.</p>
+</li>
 <li><p><strong>Inyección de fallos y administración</strong> bajo <code>/_sim/</code> (no existe en la AEAT).</p>
 </li>
 <li><p><strong>Informe de conformidad</strong> (<code>/_sim/report</code>): con lo que ha recibido, dice si tu SIF respeta el control de flujo, calcula bien la huella y la cadena, subsana sus rechazos y reenvía tras un fallo. Resultado «apto» / «no apto». Ver <a href="#informe-de-conformidad">Informe de conformidad</a>.</p>
@@ -353,9 +363,11 @@ docker run --rm -p 127.0.0.1:8080:8080 verifactu-simulador            # admite l
 <tr><td><code>GET /_sim/report</code></td><td>Informe de conformidad en JSON (<code>?formato=html</code> para verlo en el navegador)</td></tr>
 <tr><td><code>GET</code> / <code>POST</code> / <code>DELETE /_sim/clock</code></td><td>Hora del simulador. <code>{&quot;now&quot;: &quot;2026-12-01T10:00:00+01:00&quot;}</code> la pone y el reloj sigue corriendo; con <code>&quot;fijo&quot;: true</code> se congela. <code>{&quot;offsetMs&quot;: 86400000}</code> la adelanta. <code>DELETE</code> vuelve a la real</td></tr>
 <tr><td><code>GET</code> / <code>PUT</code> / <code>DELETE /_sim/censo</code></td><td>Censo simulado (lista <code>[{&quot;nif&quot;, &quot;nombre&quot;}]</code>, como mucho 10000; cada NIF debe tener bien la letra o dígito de control)</td></tr>
+<tr><td><code>GET</code> / <code>POST</code> / <code>DELETE /_sim/requerimientos</code></td><td>Referencias de requerimiento que «existen en la AEAT» (ver <a href="#modo-no-verifactu">Modo NO VERI*FACTU</a>). <code>POST {&quot;ref&quot;: &quot;REQ1&quot;}</code> da una de alta; <code>DELETE</code> las borra todas y <code>DELETE ?ref=REQ1</code>, una</td></tr>
+<tr><td><code>POST /_sim/eventos/verificar</code></td><td>Comprueba un lote exportado de registros de evento (cuerpo XML)</td></tr>
 </tbody></table></div>
-<p><code>reset</code> borra registros, cadenas, fallos y el informe, pero no el censo ni el reloj: son configuración.</p>
-<p>Los <code>POST</code> y <code>PUT</code> a <code>/_sim/</code> exigen <code>Content-Type: application/json</code> (si no, 415). Cada fallo se aplica a las <code>count</code> peticiones SOAP siguientes (por defecto 1), en orden de llegada. Los de <code>type: &quot;error&quot;</code> solo los consume <code>RegFactuSistemaFacturacion</code>: una consulta no los gasta.</p>
+<p><code>reset</code> borra registros, cadenas, fallos, el informe y lo recibido en cada requerimiento, pero no el censo, el reloj ni las referencias de requerimiento: son configuración.</p>
+<p>Los <code>POST</code> y <code>PUT</code> a <code>/_sim/</code> exigen <code>Content-Type: application/json</code> (si no, 415); <code>/_sim/eventos/verificar</code>, <code>application/xml</code> o <code>text/xml</code>. Cada fallo se aplica a las <code>count</code> peticiones siguientes a <code>VerifactuSOAP</code> o <code>RequerimientoSOAP</code> (por defecto 1), en orden de llegada. Los de <code>type: &quot;error&quot;</code> solo los consume <code>RegFactuSistemaFacturacion</code>: una consulta no los gasta.</p>
 <div class="ui ui-panel term dx-code"><div class="term__head"><span>Terminal</span><button class="dx-copy" type="button" hidden>Copiar</button></div><pre tabindex="0"><code># Los 3 próximos envíos responden con el código 1100 en cada línea
 curl -X POST localhost:8080/_sim/faults -H &quot;Content-Type: application/json&quot; -d '{&quot;type&quot;:&quot;error&quot;,&quot;code&quot;:1100,&quot;count&quot;:3}'
 # Otros tipos
@@ -379,8 +391,100 @@ curl -X POST localhost:8080/_sim/faults -H &quot;Content-Type: application/json&
 <tr><td>Anulaciones o subsanaciones de inexistentes (3002)</td><td>aviso</td><td></td></tr>
 <tr><td>Reenvíos tras un fallo inyectado</td><td>aviso si queda alguno</td><td>Tras un <code>http</code> o <code>soap-fault</code> inyectado, si los registros se reenviaron y cuántos con <code>Incidencia=S</code>. Es informativo: cuándo marcar la incidencia depende de cuánto tarde el SIF</td></tr>
 </tbody></table></div>
+<p>Si el SIF ha enviado algo a <code>RequerimientoSOAP</code>, el informe añade las comprobaciones NO VERI*FACTU (ver <a href="#informe-no-verifactu">más abajo</a>). El JSON lleva además <code>noVerifactu</code>: requerimientos recibidos y cerrados, totales de esos envíos, firmas (<code>validas</code>, <code>noValidas</code>, <code>ausentes</code>) y envíos tras el cierre. Los campos de siempre (<code>resultado</code>, <code>totales</code>, <code>comprobaciones</code>) no cambian; <code>totales</code> solo cuenta lo enviado a <code>VerifactuSOAP</code>.</p>
 <p>Los códigos inyectados con <code>/_sim/faults</code> (<code>type: &quot;error&quot;</code>) no cuentan como culpa del SIF. El seguimiento de reenvíos usa solo <code>NumSerieFactura</code>. El control de flujo se mide con el reloj del simulador. Si tus tests usan una hora simulada en el SIF, ponla también aquí antes de cada envío (<code>POST /_sim/clock</code> con <code>now</code>). Con <code>&quot;fijo&quot;: true</code> el tiempo no avanza: adelántalo entre envíos o el control de flujo dará fallo.</p>
 <p>Úsalo al final de tus tests de extremo a extremo: <code>expect((await fetch(url + &#39;/_sim/report&#39;).then(r =&gt; r.json())).resultado).toBe(&#39;apto&#39;)</code>.</p>
+<h2 id="modo-no-verifactu">Modo NO VERI*FACTU<a class="dx-anchor" href="#modo-no-verifactu" aria-label="Enlace a esta sección">#</a></h2>
+<p>Un SIF «NO VERI*FACTU» no envía nada a la AEAT: guarda sus registros firmados y los remite solo cuando la AEAT se los pide con un requerimiento (Orden HAC/1177/2024, art. 18). El simulador reproduce los servicios que la AEAT publica para ese caso y comprueba la firma y los eventos, que la AEAT no comprueba en línea.</p>
+<div class="ui ui-panel dx-table" data-cols="2" tabindex="0"><table>
+<thead><tr><th scope="col">Método y ruta</th><th scope="col">Qué hace</th></tr></thead>
+<tbody>
+<tr><td><code>POST /wlpl/TIKE-CONT/ws/SistemaFacturacion/RequerimientoSOAP</code></td><td>Remisión bajo requerimiento (puerto <code>sfRequerimiento</code> del WSDL): mismo XSD y misma respuesta que <code>VerifactuSOAP</code>, sin consulta</td></tr>
+<tr><td><code>POST /wlpl/TIKE-CONT/ws/SistemaFacturacion/ValRegistroNoVF</code></td><td>Valida un <code>RegistroAlta</code> o <code>RegistroAnulacion</code> sin guardarlo</td></tr>
+<tr><td><code>GET /wlpl/TIKE-CONT/ValidarQRNoVerifactu?nif=…&amp;numserie=…&amp;fecha=…&amp;importe=…</code></td><td>Cotejo de QR de una factura NO VERI*FACTU</td></tr>
+<tr><td><code>GET</code> / <code>POST</code> / <code>DELETE /_sim/requerimientos</code></td><td>Requerimientos que «existen en la AEAT» (<strong>simulado</strong>)</td></tr>
+<tr><td><code>POST /_sim/eventos/verificar</code></td><td>Comprueba un lote exportado de registros de evento (<strong>simulado</strong>: la AEAT no recibe eventos)</td></tr>
+</tbody></table></div>
+<div class="ui ui-panel term dx-code"><div class="term__head"><span>Terminal</span><button class="dx-copy" type="button" hidden>Copiar</button></div><pre tabindex="0"><code># 1. La AEAT «envía» el requerimiento: da de alta su referencia
+curl -X POST localhost:8080/_sim/requerimientos -H &quot;Content-Type: application/json&quot; -d '{&quot;ref&quot;:&quot;REQ2026001&quot;}'
+# 2. El SIF remite los registros (examples/requerimiento.xml lleva RefRequerimiento y FinRequerimiento=S)
+curl -X POST -H &quot;Content-Type: text/xml; charset=UTF-8&quot; --data-binary @examples/requerimiento.xml \
+  http://127.0.0.1:8080/wlpl/TIKE-CONT/ws/SistemaFacturacion/RequerimientoSOAP
+# 3. Validar un registro suelto (examples/registro-noverifactu.xml es el ejemplo sin firmar de la AEAT)
+curl -X POST -H &quot;Content-Type: text/xml; charset=UTF-8&quot; --data-binary @examples/registro-noverifactu.xml \
+  http://127.0.0.1:8080/wlpl/TIKE-CONT/ws/SistemaFacturacion/ValRegistroNoVF
+# 4. Cotejo del QR: siempre «No contrastable»
+curl &quot;http://127.0.0.1:8080/wlpl/TIKE-CONT/ValidarQRNoVerifactu?nif=89890001K&amp;numserie=12345678-G33&amp;fecha=01-09-2024&amp;importe=241.4&amp;formato=json&quot;
+# 5. Comprobar los eventos exportados por el SIF
+curl -X POST localhost:8080/_sim/eventos/verificar -H &quot;Content-Type: application/xml&quot; --data-binary @eventos.xml</code></pre></div>
+<p><code>examples/requerimiento.xml</code> no lleva firma, así que su línea sale <code>Correcto</code> con la descripción <code>[simulador] Firma ausente…</code>.</p>
+<h3 id="requerimientosoap">RequerimientoSOAP<a class="dx-anchor" href="#requerimientosoap" aria-label="Enlace a esta sección">#</a></h3>
+<ul>
+<li><p><strong>Cabecera</strong> (<em>Validaciones y errores</em> §3.1.1, punto 5; rechazo del envío entero con SOAP Fault, §4.1):</p>
+<div class="ui ui-panel dx-table" data-cols="2" tabindex="0"><table>
+<thead><tr><th scope="col">Caso</th><th scope="col">Código</th></tr></thead>
+<tbody>
+<tr><td>Sin <code>RemisionRequerimiento</code></td><td>4125</td></tr>
+<tr><td><code>RefRequerimiento</code> con algo que no sea letras o cifras</td><td>4133</td></tr>
+<tr><td><code>RefRequerimiento</code> que no está dada de alta en <code>/_sim/requerimientos</code> («deberá existir en la AEAT»)</td><td>4122 (<strong>relación simulada</strong>)</td></tr>
+<tr><td><code>RemisionVoluntaria</code> en un requerimiento</td><td>4127</td></tr>
+<tr><td><code>RemisionRequerimiento</code> en <code>VerifactuSOAP</code></td><td>4126</td></tr>
+</tbody></table></div>
+<p>Con censo simulado, además, los mismos 4104 / 4116 / 4117 / 4123 / 4124 que en VERI*FACTU.</p>
+</li>
+<li><p><strong>Almacén aparte.</strong> La AEAT gestiona los dos servicios en sistemas distintos, «sin compartición de los registros de facturación remitidos entre ellos» (SWeb §6.6). Lo recibido por requerimiento no sale en <code>/_sim/records</code>, en <code>ConsultaFactu</code> ni en <code>ValidarQR</code>, y no choca con los registros VERI*FACTU. Se ve en <code>GET /_sim/requerimientos</code>.</p>
+</li>
+<li><p><strong>Cada registro es nuevo</strong>: «se darán de alta como un registro nuevo en la AEAT, independientemente de si son registros de alta o anulación» (SWeb §10). No hay 3000 (duplicado) ni 3002 (anulación o subsanación de un registro inexistente).</p>
+</li>
+<li><p><strong>Errores admisibles.</strong> «Todos los errores provocados por validaciones de negocio se marcarán como errores admisibles […] con la única excepción de las validaciones asociadas a la identificación de <code>&lt;NIF&gt;</code> o <code>&lt;IdOtro&gt;</code>» (<em>Validaciones y errores</em> §4.3.2). Un 1112 (fecha futura) sale <code>AceptadoConErrores</code> con su código; un 1108 o un 1193 sigue <code>Incorrecto</code>. Un valor fuera del XSD sigue siendo <code>Incorrecto</code> 1100: no es una validación de negocio. La huella (2000) y el encadenamiento (2002, 2003, 2007, 2008) se comprueban igual que en VERI*FACTU, pero con la cadena de cada requerimiento.</p>
+</li>
+<li><p><strong>Varios envíos por requerimiento.</strong> El último lleva <code>FinRequerimiento=S</code> (SWeb, anexo III), que cierra el requerimiento.</p>
+</li>
+<li><p><strong>Respuesta</strong>: la de <code>VerifactuSOAP</code> (<code>RespuestaSuministro.xsd</code>): <code>CSV</code> si se acepta algún registro (Orden, arts. 16.5 y 18), <code>EstadoEnvio</code>, <code>TiempoEsperaEnvio</code> con el valor de <code>--wait</code> y una <code>RespuestaLinea</code> por registro.</p>
+</li>
+</ul>
+<h3 id="firma-de-los-registros">Firma de los registros<a class="dx-anchor" href="#firma-de-los-registros" aria-label="Enlace a esta sección">#</a></h3>
+<p>La firma es obligatoria fuera de VERI*FACTU (Orden HAC/1177/2024, art. 14). En cada <code>RegistroAlta</code> y <code>RegistroAnulacion</code> recibido por <code>RequerimientoSOAP</code> el simulador comprueba, según las <em>Especificaciones técnicas para generación de la firma electrónica</em> v0.1.5:</p>
+<ul>
+<li>que <code>ds:Signature</code> está en <code>RegistroAlta/Signature</code> o <code>RegistroAnulacion/Signature</code> y firma el nodo completo: una <code>Reference URI=&quot;&quot;</code> con la transformación <code>enveloped-signature</code> (§5 y §6);</li>
+<li>el digest de cada <code>Reference</code> y el <code>SignatureValue</code>, con el certificado de <code>KeyInfo</code> (con <a href="https://github.com/node-saml/xml-crypto">xml-crypto</a>);</li>
+<li>RSA con SHA-256 o SHA-512 y clave de 1024 bits o más (§4);</li>
+<li>XAdES-EPES: <code>SignedProperties</code> firmadas, <code>SigningTime</code>, un <code>SigningCertificate</code> que corresponde al certificado y la política de firma de la AGE, <code>urn:oid:2.16.724.1.3.1.1.2.1.9</code> con <code>DigestValue</code> <code>G7roucf600+f03r/o0bAOQ6WAs0=</code> (§4);</li>
+<li>que el certificado estaba en vigor en la fecha del registro (<code>FechaHoraHusoGenRegistro</code>) y en <code>SigningTime</code> (§3);</li>
+<li>que el sujeto del certificado lleva el NIF del obligado o del emisor. Si no lo lleva es solo un aviso: puede ser de un representante, apoderado o colaborador social.</li>
+</ul>
+<p>La firma se comprueba sobre el registro como documento propio, tal como se firmó (§5). Si el sobre declara el prefijo del registro (<code>sum1</code>) y el registro no, se le añade esa declaración antes de verificar.</p>
+<p>El resultado va al final de <code>DescripcionErrorRegistro</code> como <code>[simulador] Firma ausente…</code> o <code>[simulador] Firma no válida: …</code>, <strong>sin código y sin cambiar <code>EstadoRegistro</code></strong>, y cuenta en el informe. Con la firma válida y sin avisos no se añade nada.</p>
+<h3 id="valregistronovf">ValRegistroNoVF<a class="dx-anchor" href="#valregistronovf" aria-label="Enlace a esta sección">#</a></h3>
+<p>El servicio de validación de registros «No VERI*FACTU» (doc. 0.2): valida un solo <code>RegistroAlta</code> o <code>RegistroAnulacion</code> contra <code>SuministroInformacion.xsd</code> y las reglas de negocio, «sin guardar ningún tipo de información», y no valida la firma (§1 y §4.3). Responde con <code>RespuestaValRegistNoVeriFactu.xsd</code>:</p>
+<ul>
+<li>si el XML no cumple el esquema, <code>DescripcionErrorFormatoXML</code> con el formato del ejemplo del doc. (<code>Código[4102]. El XML no cumple el esquema…: detalle</code>);</li>
+<li>si lo cumple, <code>RespuestaValidacion</code> con <code>IDFactura</code>, <code>Operacion</code>, <code>RefExterna</code>, <code>EstadoRegistro</code> y, si hay error, <code>CodigoErrorRegistro</code> y <code>DescripcionErrorRegistro</code>.</li>
+</ul>
+<h3 id="validarqrnoverifactu">ValidarQRNoVerifactu<a class="dx-anchor" href="#validarqrnoverifactu" aria-label="Enlace a esta sección">#</a></h3>
+<p>Mismos parámetros, errores 1001–1004 y 2001–2006, HTML y <code>formato=json</code> que <code>ValidarQR</code> (<em>Especificaciones del código QR</em> v0.5.0, §5.2 y §9.2.2). Con los parámetros bien, responde siempre «No contrastable» / <code>resultado</code> <code>02</code>: el JSON es el del ejemplo del documento, igual byte a byte al que devolvió la AEAT real (pruebas y producción) el 05-12-2026. La página HTML lleva el texto de la AEAT: la factura «ha sido expedida por un sistema informático de facturación que NO es VERI*FACTU […] por lo que no se puede contrastar».</p>
+<h3 id="registro-de-eventos">Registro de eventos<a class="dx-anchor" href="#registro-de-eventos" aria-label="Enlace a esta sección">#</a></h3>
+<p><code>POST /_sim/eventos/verificar</code> recibe un <code>RegistroEvento</code> o un elemento cualquiera que contenga varios, en el orden en que se generaron, y devuelve un JSON con <code>resultado</code> («correcto» / «con problemas»), <code>problemas</code>, <code>avisos</code> y el número de firmas válidas, no válidas y ausentes. Comprueba:</p>
+<ul>
+<li>cada evento contra <code>EventosSIF.xsd</code>;</li>
+<li>la <code>HuellaEvento</code> con los campos de la especificación de huella v0.1.2, §3.c (<code>NIF</code> del productor, <code>ID</code>, <code>IdSistemaInformatico</code>, <code>Version</code>, <code>NumeroInstalacion</code>, <code>NIF</code> del obligado, <code>TipoEvento</code>, <code>HuellaEvento</code> anterior y <code>FechaHoraHusoGenEvento</code>), SHA-256 en hexadecimal en mayúsculas;</li>
+<li>la cadena por obligado y sistema (Orden, arts. 2.b y 9.3): que <code>EventoAnterior</code> coincide con el evento anterior del lote, que no hay un segundo <code>PrimerEvento=S</code> y que las fechas no van hacia atrás;</li>
+<li>la firma, igual que en los registros, en <code>RegistroEvento/Evento/Signature</code> (especificación de firma §6);</li>
+<li>el registro resumen (tipo 10) cada 6 horas de funcionamiento y antes de cerrar (Orden, art. 9.2).</li>
+</ul>
+<h3 id="informe-no-verifactu">Informe NO VERI*FACTU<a class="dx-anchor" href="#informe-no-verifactu" aria-label="Enlace a esta sección">#</a></h3>
+<div class="ui ui-panel dx-table" data-cols="3" tabindex="0"><table>
+<thead><tr><th scope="col">Comprobación</th><th scope="col">Si hay casos</th><th scope="col">Qué mira</th></tr></thead>
+<tbody>
+<tr><td>Envíos rechazados enteros</td><td>fallo</td><td>XML mal formado, fuera del XSD o cabecera rechazada (4122, 4125, 4127, 4133…)</td></tr>
+<tr><td>Huella incorrecta (2000)</td><td>fallo</td><td>Como en VERI*FACTU</td></tr>
+<tr><td>Encadenamiento (2002, 2003, 2007, 2008)</td><td>fallo</td><td>Dentro de cada requerimiento</td></tr>
+<tr><td>Firma ausente o no válida</td><td>fallo</td><td>Ver <a href="#firma-de-los-registros">Firma de los registros</a></td></tr>
+<tr><td>Registros rechazados (NIF o IDOtro)</td><td>aviso</td><td>Los únicos rechazos de negocio en un requerimiento, más los valores fuera del XSD (1100)</td></tr>
+<tr><td>Errores de negocio admitidos</td><td>aviso</td><td>Errores que en VERI*FACTU rechazarían el registro y aquí salen <code>AceptadoConErrores</code></td></tr>
+<tr><td>Envíos después de <code>FinRequerimiento=S</code></td><td>aviso</td><td>Se aceptan y se anotan aquí</td></tr>
+<tr><td>Requerimientos sin <code>FinRequerimiento=S</code></td><td>aviso</td><td>Requerimientos con envíos y aún sin cerrar</td></tr>
+</tbody></table></div>
 <h2 id="uso-en-github-actions">Uso en GitHub Actions<a class="dx-anchor" href="#uso-en-github-actions" aria-label="Enlace a esta sección">#</a></h2>
 <p>El repositorio es también una acción: arranca el simulador en segundo plano dentro de tu job, solo en <code>127.0.0.1</code>, y la subacción <code>report</code> exige «apto» al final.</p>
 <div class="ui ui-panel term dx-code"><div class="term__head"><span>YAML</span><button class="dx-copy" type="button" hidden>Copiar</button></div><pre tabindex="0"><code>jobs:
@@ -419,8 +523,8 @@ curl -X POST localhost:8080/_sim/faults -H &quot;Content-Type: application/json&
 <p>Es una herramienta local de pruebas, sin autenticación.</p>
 <ul>
 <li>Escuchando en loopback (lo normal) solo acepta <code>Host</code> <code>127.0.0.1</code>, <code>localhost</code> o <code>[::1]</code> (con puerto): una web no puede usarlo con DNS rebinding. Si llega <code>Origin</code>, debe ser el propio servidor. Las dos comprobaciones devuelven 403.</li>
-<li>Cuerpos de más de 8 MB: 413 (1000 registros ocupan unos 3–4 MB). Como mucho 4 validaciones XSD a la vez; el resto espera.</li>
-<li>No se admite <code>&lt;!DOCTYPE</code> (4103): sin entidades externas ni expansión de entidades.</li>
+<li>Cuerpos de más de 8 MB: 413 (1000 registros ocupan unos 3–4 MB), también en los servicios NO VERI*FACTU y en <code>/_sim/eventos/verificar</code> (como mucho 10000 eventos por lote). Como mucho 4 validaciones XSD a la vez; el resto espera.</li>
+<li>No se admite <code>&lt;!DOCTYPE</code> (4103, o 400 en <code>/_sim/eventos/verificar</code>): sin entidades externas ni expansión de entidades. La firma se lee después de esa comprobación.</li>
 <li>Con <code>--data</code>, el fichero se escribe de forma atómica (temporal y renombrado). Si al arrancar está truncado o no es del simulador, se avisa y no arranca.</li>
 </ul>
 <h2 id="qué-se-simula-y-qué-no">Qué se simula y qué no<a class="dx-anchor" href="#qué-se-simula-y-qué-no" aria-label="Enlace a esta sección">#</a></h2>
@@ -430,7 +534,7 @@ curl -X POST localhost:8080/_sim/faults -H &quot;Content-Type: application/json&
 <li><strong>Registro con un valor inválido en <code>IDFactura</code></strong> (o en el <code>IDFactura</code> de una anulación): se rechaza el envío entero con Fault 4102, porque una línea <code>Incorrecto 1100</code> tendría que repetir ese valor y la respuesta dejaría de cumplir el XSD. No se sabe qué devuelve la AEAT en este caso.</li>
 <li><strong>Un solo código por línea.</strong> Si un registro tiene varios errores, se devuelve el primero: primero los rechazos y luego los avisos. El orden exacto de prioridad de la AEAT no está publicado.</li>
 <li><strong>CSV</strong>: 16 caracteres alfanuméricos aleatorios. No tiene el formato real ni se puede verificar.</li>
-<li><strong>Sin firma ni certificado.</strong> No se comprueba la firma XAdES (<code>ds:Signature</code>) ni los apoderamientos (4108–4112, 2001…).</li>
+<li><strong>Sin certificado de cliente.</strong> No se comprueban el certificado TLS ni los apoderamientos (4108–4112, 2001…). En <code>VerifactuSOAP</code> tampoco la firma XAdES (<code>ds:Signature</code>), que VERI*FACTU no exige (RD 1007/2023, art. 16.3).</li>
 <li><strong>Censo simulado.</strong> Solo si lo configuras (<code>--censo</code> o <code>PUT /_sim/censo</code>); si no, cualquier NIF vale, como hasta ahora. Con censo:<ul>
 <li>Cabecera: <code>ObligadoEmision</code> con letra o dígito de control incorrecto → 4116; fuera del censo → 4104; con otro <code>NombreRazon</code> → 4104 (<strong>código simulado</strong>: la AEAT no publica uno para el nombre). <code>Representante</code>: 4117 / 4123 / 4124. Todos rechazan el envío entero.</li>
 <li>Por registro: un <code>IDDestinatario</code> con NIF fuera del censo, con letra de control incorrecta o con otro nombre → 1193. NIF de <code>Tercero</code> → 1110 (<strong>código simulado</strong>: 1109 y 1110 tienen el mismo texto y la AEAT no dice a qué bloque va cada uno). Los <code>IDOtro</code> no se comprueban.</li>
@@ -443,13 +547,43 @@ curl -X POST localhost:8080/_sim/faults -H &quot;Content-Type: application/json&
 <li><strong>SOAP Fault</strong>: HTTP 500 y <code>faultcode</code> <code>env:Client</code>, como manda SOAP 1.1. El formato <code>Codigo[NNNN].texto</code> copia el ejemplo del manual; el contenido exacto de <code>detail</code> de la AEAT no se reproduce.</li>
 <li><strong>Consulta</strong>: filtra por <code>ObligadoEmision</code> (o <code>Destinatario</code>), <code>PeriodoImputacion</code> (año y mes de la <strong>fecha de expedición</strong>, supuesto) y <code>NumSerieFactura</code>. Ignora el resto de filtros. Nunca pagina (<code>IndicadorPaginacion=N</code>).</li>
 <li><strong>QR</strong>: «Encontrada» solo si la factura existe, no está anulada y el importe coincide con <code>ImporteTotal</code> (supuesto, a partir del ejemplo 9.1.2.2). La respuesta HTML es mínima, no la página de la Sede.</li>
-<li><strong>Fuera de alcance</strong>: no se validan tipos impositivos, claves de régimen, recargo de equivalencia, NIF-IVA, <code>FechaFinVeriFactu</code>, ni el modo «no VERI*FACTU» (<code>RequerimientoSOAP</code>, <code>ValidarQRNoVerifactu</code>). Tampoco el aviso 2004 (<code>FechaHoraHusoGenRegistro</code> posterior a la hora de la AEAT): la AEAT no publica el margen que admite.</li>
+<li><strong>Fuera de alcance</strong>: no se validan tipos impositivos, claves de régimen, recargo de equivalencia, NIF-IVA ni <code>FechaFinVeriFactu</code>. Tampoco el aviso 2004 (<code>FechaHoraHusoGenRegistro</code> posterior a la hora de la AEAT): la AEAT no publica el margen que admite.</li>
+</ul>
+<h3 id="no-verifactu-lo-simulado">NO VERI*FACTU: lo simulado<a class="dx-anchor" href="#no-verifactu-lo-simulado" aria-label="Enlace a esta sección">#</a></h3>
+<ul>
+<li><strong>Referencias de requerimiento.</strong> El simulador no sabe qué requerimientos «existen en la AEAT»: valen las dadas de alta en <code>/_sim/requerimientos</code>. Que una referencia desconocida dé el 4122 («el valor del campo RefRequerimiento es incorrecto») es una deducción. <code>reset</code> no borra las referencias.</li>
+<li><strong>Orden de los errores de cabecera</strong> (4127, 4125, 4133, 4122 y luego el censo): no está publicado.</li>
+<li><strong>4129, 4130 y 4131 no se implementan.</strong> El 4129 («FinRequerimiento es obligatorio») contradice el XSD (<code>minOccurs=&quot;0&quot;</code>) y el diseño de registro («si no se informa […] valor N»). El 4131 («valor de FinRequerimiento incorrecto») no tiene caso: el XSD ya limita el campo a S/N y otro valor da 4102. El 4130 (<code>FinRequerimiento</code> en <code>VerifactuSOAP</code>) no se alcanza: va dentro de <code>RemisionRequerimiento</code>, que antes da 4126.</li>
+<li><strong>Envíos después de <code>FinRequerimiento=S</code>.</strong> La AEAT no dice qué hace con ellos. Se aceptan y el informe los anota como aviso. Tampoco se cierra un requerimiento por plazo.</li>
+<li><strong>Qué errores son «de identificación de NIF o IdOtro».</strong> La AEAT no publica la lista: se tratan así los códigos cuyo texto oficial en <code>errores.properties</code> menciona NIF o IDOtro. De los que comprueba el simulador: 1108, 1110, 1188 y 1193.</li>
+<li><strong>Encadenamiento en requerimientos.</strong> Cada requerimiento lleva su propia cadena, con el mismo 2003 simulado de VERI*FACTU (<code>RegistroAnterior</code> distinto del último recibido). El mismo registro enviado dos veces en un requerimiento se acepta las dos veces; la AEAT no lo documenta.</li>
+<li><strong>Respuesta de RequerimientoSOAP.</strong> La AEAT no publica ningún ejemplo. La <code>Cabecera</code> se devuelve como llega, con <code>RemisionRequerimiento</code> («Cabecera equivalente a la enviada», SWeb §6.4.4). <code>TiempoEsperaEnvio</code> es el de <code>--wait</code> y no se hace cumplir ni cuenta en el informe: no se sabe si la AEAT aplica el control de flujo a los requerimientos.</li>
+<li><strong>Firma.</strong> La AEAT no publica cómo valida la firma ni ningún código para ella, y su servicio de validación no la comprueba. Por eso el resultado es un diagnóstico <code>[simulador]</code> sin código que no cambia <code>EstadoRegistro</code>, y en el informe una firma ausente o no válida es un fallo. No hay cadena de confianza (lista TSL de la UE), revocación (OCSP/CRL), certificado «cualificado» ni apoderamientos: se confía en el certificado de <code>KeyInfo</code>, así que la firma demuestra integridad, no autoría. De la política de la AGE solo se comparan el OID y su <code>DigestValue</code>.</li>
+<li><strong>ValRegistroNoVF.</strong><ul>
+<li>El documento no dice si la petición va en un sobre SOAP o suelta (sus ejemplos van sueltos): se aceptan las dos y se responde igual que llegó (<strong>inferido</strong>).</li>
+<li>La ruta es <code>ValRegistroNoVF</code>, la del §1 del documento y la del cliente de pruebas de la AEAT (<code>opciones.js</code>); los §7.1 y §8 dicen <code>ValRegistroNoVerifactu</code>, de antes del cambio de URL de la revisión 0.1.</li>
+<li>Se aplican las reglas de negocio de VERI*FACTU (el doc. 0.2, §3, dice que un error de negocio rechaza el registro), menos las que necesitan registros previos (3000, 3002, encadenamiento con el registro anterior) y el 1108, porque no hay <code>Cabecera</code>. Con censo simulado se comprueban los destinatarios (1193).</li>
+<li>Cualquier error de XSD, también el de un valor (que en <code>RegFactu</code> sería 1100), da <code>DescripcionErrorFormatoXML</code> con 4102.</li>
+</ul>
+</li>
+<li><strong>ValidarQRNoVerifactu.</strong><ul>
+<li>Si hay varios errores se devuelven todos, como en <code>ValidarQR</code>. La AEAT real, con un NIF erróneo y sin importe, devolvió solo el 2001: no publica la prioridad.</li>
+<li>El JSON va en UTF-8; la AEAT usa ISO-8859-15.</li>
+<li>La página HTML es mínima.</li>
+</ul>
+</li>
+<li><strong>Eventos.</strong> La AEAT nunca recibe eventos, así que todo <code>/_sim/eventos/verificar</code> es propio del simulador:<ul>
+<li>No hay formato oficial de lote: vale cualquier raíz que contenga los <code>RegistroEvento</code>, en orden.</li>
+<li>La AEAT no publica ningún ejemplo de huella de evento con el que contrastar el cálculo.</li>
+<li>El tiempo de funcionamiento se deduce de las fechas de los eventos. Entre dos eventos seguidos el sistema se da por encendido, salvo después de un resumen (tipo 10), porque pudo apagarse: el tramo siguiente empieza en el próximo evento. Si un tramo pasa de 6 horas sin resumen, es un problema. Si el lote no termina en un resumen, es solo un aviso: la exportación puede hacerse con el sistema en marcha.</li>
+</ul>
+</li>
 </ul>
 <h2 id="desarrollo">Desarrollo<a class="dx-anchor" href="#desarrollo" aria-label="Enlace a esta sección">#</a></h2>
 <div class="ui ui-panel term dx-code"><div class="term__head"><span>Terminal</span><button class="dx-copy" type="button" hidden>Copiar</button></div><pre tabindex="0"><code>pnpm typecheck &amp;&amp; pnpm test &amp;&amp; pnpm build</code></pre></div>
-<p>Código en <code>src/</code>: <code>hash.ts</code> (huella), <code>soap.ts</code> (alta, anulación y consulta), <code>xml.ts</code> (XSD y XML), <code>qr.ts</code>, <code>server.ts</code>, <code>cli.ts</code>. La huella y las reglas se han escrito desde la documentación de la AEAT, sin copiar código de ningún SIF, para que el simulador pueda encontrar errores del SIF en lugar de repetirlos.</p>
+<p>Código en <code>src/</code>: <code>hash.ts</code> (huella), <code>soap.ts</code> (alta, anulación, consulta, requerimientos y <code>ValRegistroNoVF</code>), <code>firma.ts</code> (firma XAdES), <code>eventos.ts</code> (registro de eventos), <code>xml.ts</code> (XSD y XML), <code>qr.ts</code>, <code>server.ts</code>, <code>cli.ts</code>. Los tests de firma generan en cada ejecución una clave RSA y un certificado de prueba desechables: el repositorio no guarda ninguna clave privada. La huella y las reglas se han escrito desde la documentación de la AEAT, sin copiar código de ningún SIF, para que el simulador pueda encontrar errores del SIF en lugar de repetirlos.</p>
 <h2 id="fuentes">Fuentes<a class="dx-anchor" href="#fuentes" aria-label="Enlace a esta sección">#</a></h2>
-<p>Documentos consultados y descargados el 04-12-2026; los SHA-256 son de los ficheros descargados ese día.</p>
+<p>Documentos consultados y descargados el 04-12-2026 (los del modo NO VERI*FACTU, el 05-12-2026); los SHA-256 son de los ficheros descargados esos días.</p>
 <div class="ui ui-panel dx-table" data-cols="4" tabindex="0"><table>
 <thead><tr><th scope="col">Documento</th><th scope="col">Versión</th><th scope="col">URL</th><th scope="col">SHA-256</th></tr></thead>
 <tbody>
@@ -459,6 +593,14 @@ curl -X POST localhost:8080/_sim/faults -H &quot;Content-Type: application/json&
 <tr><td>Validaciones y errores</td><td>1.2.2 (08-04-2026)</td><td><a href="https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/Validaciones_Errores_Veri-Factu.pdf">https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/Validaciones_Errores_Veri-Factu.pdf</a></td><td><code>426eb926…3513440</code></td></tr>
 <tr><td>Listado de códigos de error (<code>errores.properties</code>)</td><td>sin versión</td><td><a href="https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tikeV1.0/cont/ws/errores.properties">https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tikeV1.0/cont/ws/errores.properties</a></td><td><code>06519ceb…481d5902</code></td></tr>
 <tr><td>Especificaciones técnicas del código QR</td><td>0.5.0 (10-12-2025)</td><td><a href="https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/DetalleEspecificacTecnCodigoQRfactura.pdf">https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/DetalleEspecificacTecnCodigoQRfactura.pdf</a></td><td><code>f86b3c26…1501b49eb</code></td></tr>
+<tr><td>Servicio de validación de registros no verificables «No VERI*FACTU»</td><td>0.2 (17-09-2025)</td><td><a href="https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/Descripcion_ServicioWeb_ValidacionNoVerifactu.pdf">https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/Descripcion_ServicioWeb_ValidacionNoVerifactu.pdf</a></td><td><code>747a9ce4…3c662f22</code></td></tr>
+<tr><td>Especificaciones técnicas para generación de la firma electrónica de los registros de facturación</td><td>0.1.5 (06-03-2025)</td><td><a href="https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/Espec-Tecnicas/EspecTecGenerFirmaElectRfact.pdf">https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/Espec-Tecnicas/EspecTecGenerFirmaElectRfact.pdf</a></td><td><code>60953acd…c04af481</code></td></tr>
+<tr><td>Anexo con ejemplos de firma (<code>ejemploRegistro.xml</code>, <code>ejemploRegistro-firmado-epes-xades4j.xml</code>)</td><td>sin versión</td><td><a href="https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/Espec-Tecnicas/AnexosEjemplosFirmaRegFact.zip">https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/Espec-Tecnicas/AnexosEjemplosFirmaRegFact.zip</a></td><td><code>66fac533…c2c4b24e</code></td></tr>
+<tr><td>Preguntas frecuentes de desarrolladores</td><td>1.3 (04-12-2025)</td><td><a href="https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/FAQs-Desarrolladores.pdf">https://www.agenciatributaria.es/static_files/AEAT_Desarrolladores/EEDD/IVA/VERI-FACTU/FAQs-Desarrolladores.pdf</a></td><td><code>73906dc8…c09d5e</code></td></tr>
+<tr><td>Opciones del cliente web de pruebas (<code>opciones.js</code>: rutas de <code>RequerimientoSOAP</code> y <code>ValRegistroNoVF</code>)</td><td>sin versión</td><td><a href="https://prewww2.aeat.es/static_files/common/internet/dep/aplicaciones/es/aeat/tikeV1.0/cont/ws/opciones.js">https://prewww2.aeat.es/static_files/common/internet/dep/aplicaciones/es/aeat/tikeV1.0/cont/ws/opciones.js</a></td><td>—</td></tr>
+<tr><td>Orden HAC/1177/2024 (arts. 2, 9, 14, 16 y 18; anexo)</td><td>BOE-A-2024-22138, consolidada</td><td><a href="https://www.boe.es/buscar/act.php?id=BOE-A-2024-22138">https://www.boe.es/buscar/act.php?id=BOE-A-2024-22138</a></td><td>—</td></tr>
+<tr><td>Real Decreto 1007/2023 (arts. 8, 12 y 16)</td><td>BOE-A-2023-24840, consolidado</td><td><a href="https://www.boe.es/buscar/act.php?id=BOE-A-2023-24840">https://www.boe.es/buscar/act.php?id=BOE-A-2023-24840</a></td><td>—</td></tr>
+<tr><td>Cotejo QR NO VERI*FACTU de la AEAT (respuesta real, sin certificado)</td><td>05-12-2026</td><td><a href="https://prewww2.aeat.es/wlpl/TIKE-CONT/ValidarQRNoVerifactu">https://prewww2.aeat.es/wlpl/TIKE-CONT/ValidarQRNoVerifactu</a> y <a href="https://www2.agenciatributaria.gob.es/wlpl/TIKE-CONT/ValidarQRNoVerifactu">https://www2.agenciatributaria.gob.es/wlpl/TIKE-CONT/ValidarQRNoVerifactu</a></td><td>—</td></tr>
 </tbody></table></div>
 <h3 id="esquemas-en-schemas">Esquemas en <code>schemas/</code><a class="dx-anchor" href="#esquemas-en-schemas" aria-label="Enlace a esta sección">#</a></h3>
 <p>Copias sin modificar de los XSD oficiales (cabeceras de la AEAT incluidas), comprobadas por SHA-256 contra la descarga del 04-12-2026 desde <code>https://www2.agenciatributaria.gob.es/static_files/common/internet/dep/aplicaciones/es/aeat/tikeV1.0/cont/ws/</code>:</p>
@@ -472,14 +614,17 @@ curl -X POST localhost:8080/_sim/faults -H &quot;Content-Type: application/json&
 <tr><td><code>RespuestaConsultaLR.xsd</code></td><td><code>de35063acb8d9ba0d6ae51acc6b595de9c2b12333250e95e13108ef5f2670d45</code></td></tr>
 <tr><td><code>SistemaFacturacion.wsdl</code></td><td><code>05919120708ff7650612fa6683c9336eaf919335d9a4db10e86759190af48602</code></td></tr>
 <tr><td><code>errores.properties</code></td><td><code>06519ceb23422bd6b0ad3bfb659e3007615050da4920781d12cff536481d5902</code></td></tr>
+<tr><td><code>RespuestaValRegistNoVeriFactu.xsd</code> (05-12-2026; igual en <code>prewww2.aeat.es</code>)</td><td><code>8f47af4f3c49d29b6a62aed261c09f171e855ad6d6bb72ef3fc0b147dc9572f0</code></td></tr>
+<tr><td><code>EventosSIF.xsd</code> (05-12-2026; la copia de <code>prewww2.aeat.es</code> solo cambia un espacio en blanco)</td><td><code>241ce3fa3f01dc81a4495692b92152c48c0760e46de31f06551225270133ae54</code></td></tr>
 </tbody></table></div>
 <ul>
 <li><code>xmldsig-core-schema.xsd</code> es el esquema del W3C (<a href="https://www.w3.org/TR/xmldsig-core/xmldsig-core-schema.xsd">https://www.w3.org/TR/xmldsig-core/xmldsig-core-schema.xsd</a>) sin su <code>DOCTYPE</code> externo, para validar sin red.</li>
-<li><code>SuministroInformacion.xsd</code> importa xmldsig desde una URL remota; al cargarlo, el simulador cambia esa ruta por la copia local <strong>solo en memoria</strong>. El fichero en disco no se toca.</li>
+<li><code>SuministroInformacion.xsd</code> y <code>EventosSIF.xsd</code> importan xmldsig desde una URL remota; al cargarlos, el simulador cambia esa ruta por la copia local <strong>solo en memoria</strong>. Los ficheros en disco no se tocan.</li>
+<li><code>examples/registro-noverifactu.xml</code> y <code>test/fixtures/ejemploRegistro-firmado-epes-xades4j.xml</code> son, sin modificar, los dos ficheros del anexo con ejemplos de firma de la AEAT (SHA-256 <code>328ff657…2fdcdc8d</code> y <code>1aa6d875…3f59666</code>; el primero viene con finales de línea CRLF y git lo guarda con LF, como los demás ficheros de texto).</li>
 <li><code>sim-soap-envelope.xsd</code> es propio del simulador: un sobre SOAP 1.1 mínimo que valida el contenido del <code>Body</code> contra los XSD oficiales.</li>
 </ul>
 <h2 id="licencia">Licencia<a class="dx-anchor" href="#licencia" aria-label="Enlace a esta sección">#</a></h2>
-<p>Código bajo <a href="https://github.com/marcosvil01/verifactu-simulador/blob/main/LICENSE">Apache-2.0</a>. Los ficheros de <code>schemas/</code> (XSD, WSDL y <code>errores.properties</code>) son documentos publicados por la AEAT y se incluyen sin modificar, solo para validar; no están cubiertos por esa licencia.</p>
+<p>Código bajo <a href="https://github.com/marcosvil01/verifactu-simulador/blob/main/LICENSE">Apache-2.0</a>. Los ficheros de <code>schemas/</code> (XSD, WSDL y <code>errores.properties</code>) y los dos ejemplos de firma de la AEAT son documentos publicados por la AEAT y se incluyen sin modificar, solo para validar; no están cubiertos por esa licencia.</p>
 
       </article>
     </div>

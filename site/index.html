@@ -668,7 +668,7 @@ expect(informe.resultado).toBe('apto');</pre>
         <div class="faq span-6 start-7">
           <div class="faq__item"><h3>¿El simulador es oficial?</h3><p>No. Es código abierto sin relación con la AEAT ni con la Agencia Tributaria, que no lo ha revisado ni avalado.</p></div>
           <div class="faq__item"><h3>¿El simulador sustituye a preproducción?</h3><p>No. Tu SIF tiene que pasar igual por el entorno de pruebas de la AEAT, y la declaración responsable sigue siendo del productor.</p></div>
-          <div class="faq__item"><h3>¿El simulador prueba el modo «no VERI*FACTU»?</h3><p>No. RequerimientoSOAP y ValidarQRNoVerifactu quedan fuera de alcance.</p></div>
+          <div class="faq__item"><h3>¿El simulador prueba el modo «no VERI*FACTU»?</h3><p>Sí: RequerimientoSOAP, ValRegistroNoVF y ValidarQRNoVerifactu, la firma XAdES de los registros y el registro de eventos. La confianza del certificado (TSL, OCSP) y los apoderamientos quedan fuera.</p></div>
           <div class="faq__item"><h3>¿Tu SIF necesita certificado?</h3><p>No. Es HTTP sin TLS en 127.0.0.1.</p></div>
         </div>
       </div>
