@@ -113,6 +113,13 @@
   .kv__row--old > code { color: var(--u-muted); text-decoration: line-through; }
   .kv__res { display: flex; align-items: center; gap: 10px; padding: 12px 14px; color: var(--u-ink); font-weight: 500; }
   .kv__res .rep__res { font-weight: 500; }
+  .kv--wide .kv__row { grid-template-columns: 136px minmax(0, 1fr); }
+  .rep__res--no { background: var(--u-fill-2); color: var(--u-ink); }
+  .kv__note { padding: 0 14px 14px; color: var(--u-muted); }
+  /* «[simulador]» es el prefijo real de las respuestas, no texto de relleno: sin el aviso rojo del kit */
+  [data-placeholder]:not(img) { outline: none; }
+  /* nombres de servicio largos: en un móvil el valor va debajo del nombre, no se sale */
+  @media (max-width: 479px) { #noverifactu .rows > li { grid-template-columns: minmax(0, 1fr); } #noverifactu .rows__value { grid-column: 1; grid-row: 2; text-align: left; max-width: none; color: var(--muted); } }
   .kv__json { margin: 0; padding: 0 14px 14px; font: 400 13px/20px var(--font-mono); color: var(--u-text-2); white-space: pre; }
 
   /* the terminals of the quick start: real commands, set as text you can copy */
@@ -189,6 +196,7 @@
               <a href="../#envio">Alta y anulación<span>RegFactuSistemaFacturacion</span></a>
               <a href="../#envio">Consulta<span>ConsultaFactu por periodo</span></a>
               <a href="../#validacion">ValidarQR<span>Cotejo del código QR</span></a>
+              <a href="../#noverifactu">NO VERI*FACTU<span>Requerimientos, firma y eventos</span></a>
             </div>
             <div class="menu-col span-3">
               <p class="t-label">Pruebas</p>
@@ -648,7 +656,7 @@ curl -X POST localhost:8080/_sim/eventos/verificar -H &quot;Content-Type: applic
           <a class="nav__logo" href="../#top"><span class="mark" data-mark="arc" aria-hidden="true"></span>verifactu-simulador</a>
           <p class="footer__lede">Simulador local de VERI*FACTU para probar SIF.</p>
         </div>
-        <div class="span-2 footer__col"><h3>Simulador</h3><ul><li><a href="../#envio">Envío y respuesta</a></li><li><a href="../#fallos">Fallos y reloj</a></li><li><a href="../#validacion">Validación</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Simulador</h3><ul><li><a href="../#envio">Envío y respuesta</a></li><li><a href="../#fallos">Fallos y reloj</a></li><li><a href="../#validacion">Validación</a></li><li><a href="../#noverifactu">NO VERI*FACTU</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Pruebas</h3><ul><li><a href="../#informe">Informe</a></li><li><a href="../#arranque">Arranque</a></li><li><a href="../#limites">Límites</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Proyecto</h3><ul><li><a href="./">Documentación</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador/blob/main/LICENSE">Licencia</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador">GitHub</a></li></ul></div>
       </div>

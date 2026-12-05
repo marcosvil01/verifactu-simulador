@@ -124,6 +124,13 @@
   .kv__row--old > code { color: var(--u-muted); text-decoration: line-through; }
   .kv__res { display: flex; align-items: center; gap: 10px; padding: 12px 14px; color: var(--u-ink); font-weight: 500; }
   .kv__res .rep__res { font-weight: 500; }
+  .kv--wide .kv__row { grid-template-columns: 136px minmax(0, 1fr); }
+  .rep__res--no { background: var(--u-fill-2); color: var(--u-ink); }
+  .kv__note { padding: 0 14px 14px; color: var(--u-muted); }
+  /* «[simulador]» es el prefijo real de las respuestas, no texto de relleno: sin el aviso rojo del kit */
+  [data-placeholder]:not(img) { outline: none; }
+  /* nombres de servicio largos: en un móvil el valor va debajo del nombre, no se sale */
+  @media (max-width: 479px) { #noverifactu .rows > li { grid-template-columns: minmax(0, 1fr); } #noverifactu .rows__value { grid-column: 1; grid-row: 2; text-align: left; max-width: none; color: var(--muted); } }
   .kv__json { margin: 0; padding: 0 14px 14px; font: 400 13px/20px var(--font-mono); color: var(--u-text-2); white-space: pre; }
 
   /* the terminals of the quick start: real commands, set as text you can copy */
@@ -206,6 +213,7 @@
               <a href="#envio">Alta y anulación<span>RegFactuSistemaFacturacion</span></a>
               <a href="#envio">Consulta<span>ConsultaFactu por periodo</span></a>
               <a href="#validacion">ValidarQR<span>Cotejo del código QR</span></a>
+              <a href="#noverifactu">NO VERI*FACTU<span>Requerimientos, firma y eventos</span></a>
             </div>
             <div class="menu-col span-3">
               <p class="t-label">Pruebas</p>
@@ -588,6 +596,38 @@
     </div>
   </section>
 
+  <section class="section" id="noverifactu" aria-labelledby="noverifactu-h" style="--hm: 2">
+    <div class="wrap">
+      <div class="grid fill">
+        <div class="span-5 stack-5">
+          <h2 id="noverifactu-h">También para sistemas NO VERI*FACTU</h2>
+          <p class="t-lead">Un SIF NO VERI*FACTU guarda sus registros firmados y solo los remite cuando la AEAT los pide con un requerimiento. El simulador hace de AEAT también ahí.</p>
+          <ul class="rows">
+            <li><span class="rows__name">Requerimiento</span><span class="rows__value">RequerimientoSOAP</span><p>Das de alta la referencia y tu SIF remite sus registros, con FinRequerimiento=S al final.</p></li>
+            <li><span class="rows__name">Firma</span><span class="rows__value">XAdES-EPES</span><p>Diagnóstico del simulador: no cambia la respuesta, pero cuenta en el informe.</p></li>
+            <li><span class="rows__name">Validación y QR</span><span class="rows__value">ValRegistroNoVF</span><p>Valida un registro sin guardarlo. El QR sale «No contrastable», como en la AEAT.</p></li>
+            <li><span class="rows__name">Eventos</span><span class="rows__value">/_sim/eventos/verificar</span><p>Huella, cadena, firma y resumen cada 6 horas.</p></li>
+          </ul>
+          <p><a class="link" href="docs/#modo-no-verifactu">Leer el modo NO VERI*FACTU</a></p>
+        </div>
+        <div class="frame frame--split frame--fill span-6 start-7" data-visual data-fx="silk-folds" data-fx-seed="53" data-fx-palette='{"bg":"#cdd6c6","surface":"#dce3d6","ink":"#262d24","muted":"#5f685c","accent":"#6c8e63"}' data-fx-params='{"speed":0,"tone":1,"scale":1.3,"folds":0.55,"sheen":0.5,"angle":-28,"calm":0.6,"calmX":0.5,"calmY":0.5}'>
+          <div class="stage stage--fade-b"><div class="at-rise" style="--w:520px;--ay:max(48px, 50% - 200px)">
+            <div class="ui ui-panel kv kv--wide" style="width:520px">
+              <div class="kv__head">POST <code>…/SistemaFacturacion/RequerimientoSOAP</code></div>
+              <div class="kv__row"><span>RefRequerimiento</span><code>REQ2026001</code></div>
+              <div class="kv__row"><span>FinRequerimiento</span><code>S</code></div>
+              <div class="kv__row"><span>EstadoEnvio</span><code>Correcto</code></div>
+              <div class="kv__row"><span>FAC-2026-0001</span><code>Correcto</code></div>
+              <div class="kv__row"><span>Descripción</span><code>[simulador] Firma ausente. Falta ds:Signature (obligatoria fuera de VERI*FACTU: Orden HAC/1177/2024, art. 14).</code></div>
+              <div class="kv__res">GET /_sim/report <span class="rep__res rep__res--no">no apto</span></div>
+              <div class="kv__note">Firma XAdES ausente o no válida: 1 caso.</div>
+            </div>
+          </div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="section bg-band bg-bleed" id="arranque" aria-labelledby="arranque-h" style="--hm: 2">
     <div class="wrap">
       <div class="section-head">
@@ -657,7 +697,7 @@ expect(informe.resultado).toBe('apto');</pre>
                 <div class="kv__row"><span>Censo</span><code class="is-sim">simulado (--censo)</code></div>
                 <div class="kv__row"><span>Cadena</span><code class="is-sim">clave simulada</code></div>
                 <div class="kv__row"><span>3002</span><code class="is-sim">código simulado</code></div>
-                <div class="kv__row"><span>XAdES</span><code class="is-no">no se comprueba</code></div>
+                <div class="kv__row"><span>XAdES</span><code class="is-sim">solo diagnóstico</code></div>
                 <div class="kv__row"><span>Apoderamientos</span><code class="is-no">no se comprueban</code></div>
                 <div class="kv__row"><span>Tipos IVA</span><code class="is-no">no se comprueban</code></div>
                 <div class="kv__row"><span>Claves régimen</span><code class="is-no">no se comprueban</code></div>
@@ -691,7 +731,7 @@ expect(informe.resultado).toBe('apto');</pre>
           <a class="nav__logo" href="#top"><span class="mark" data-mark="arc" aria-hidden="true"></span>verifactu-simulador</a>
           <p class="footer__lede">Simulador local de VERI*FACTU para probar SIF.</p>
         </div>
-        <div class="span-2 footer__col"><h3>Simulador</h3><ul><li><a href="#envio">Envío y respuesta</a></li><li><a href="#fallos">Fallos y reloj</a></li><li><a href="#validacion">Validación</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Simulador</h3><ul><li><a href="#envio">Envío y respuesta</a></li><li><a href="#fallos">Fallos y reloj</a></li><li><a href="#validacion">Validación</a></li><li><a href="#noverifactu">NO VERI*FACTU</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Pruebas</h3><ul><li><a href="#informe">Informe</a></li><li><a href="#arranque">Arranque</a></li><li><a href="#limites">Límites</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Proyecto</h3><ul><li><a href="docs/">Documentación</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador/blob/main/LICENSE">Licencia</a></li><li><a href="https://github.com/marcosvil01/verifactu-simulador">GitHub</a></li></ul></div>
       </div>
