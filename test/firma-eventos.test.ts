@@ -117,3 +117,22 @@ describe('comprobador de eventos (/_sim/eventos/verificar, simulado)', () => {
     expect(await verificarEventos('<x/>')).toMatch(/ningún RegistroEvento/);
   });
 });
+
+describe('lotes patológicos de eventos (revisión)', () => {
+  const tiempo = async (xml: string) => { const t = performance.now(); const r = await verificarEventos(xml); return { r, ms: performance.now() - t }; };
+
+  test('1 MB de <RegistroEvento/> o de comentarios con <RegistroEvento>: una pasada lineal, menos de 1 s', async () => {
+    const autocerrados = await tiempo(`<a>${'<RegistroEvento/>'.repeat(60000)}</a>`);
+    expect(autocerrados.r).toBe('Como mucho 10000 eventos por lote.');
+    expect(autocerrados.ms).toBeLessThan(1000);
+    const comentarios = await tiempo(`<a>${'<!--<RegistroEvento>-->'.repeat(45000)}</a>`);
+    expect(comentarios.r).toBe('No hay ningún RegistroEvento.');
+    expect(comentarios.ms).toBeLessThan(1000);
+  });
+
+  test('un RegistroEvento comentado no cuenta', async () => {
+    const e = firmar(evento({ tipo: '10', fecha }).xml, c, { dentro: 'Evento' });
+    const r = await verificarEventos(`<lote><!--${evento({ tipo: '10', fecha }).xml}-->${e}</lote>`) as ResultadoEventos;
+    expect(r).toMatchObject({ resultado: 'correcto', eventos: 1 });
+  });
+});

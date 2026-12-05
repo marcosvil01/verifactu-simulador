@@ -2,7 +2,7 @@
 // AEAT, que nunca recibe eventos (solo se conservan y exportan: Orden HAC/1177/2024, anexo apdo. 5; RD 1007/2023, art. 8.3).
 import { verificarFirma } from './firma.js';
 import { camposEvento, cadenaHuella, huella } from './hash.js';
-import { bienFormado, elementosAutonomos, nodo, parsear, txt, validar } from './xml.js';
+import { bienFormado, buscarElementos, elementosAutonomos, nodo, parsear, txt, validar } from './xml.js';
 
 export interface Problema { evento?: number; tipo: 'xsd' | 'huella' | 'cadena' | 'firma' | 'resumen'; detalle: string }
 export interface ResultadoEventos {
@@ -15,7 +15,6 @@ export interface ResultadoEventos {
   nota: string;
 }
 
-const RE_EVENTO = /<(?:[\w.-]+:)?RegistroEvento\b[\s\S]*?<\/(?:[\w.-]+:)?RegistroEvento\s*>/g;
 const MAX_EVENTOS = 10000;
 const SEIS_HORAS = 6 * 3600 * 1000;
 const NOTA = '[simulador] La AEAT no recibe eventos: esta comprobación es propia del simulador. Huella: especificación de huella v0.1.2 §3.c '
@@ -31,10 +30,10 @@ export async function verificarEventos(xml: string): Promise<ResultadoEventos | 
   if (/<!DOCTYPE/i.test(xml)) return 'No se admite DOCTYPE.';
   const wf = bienFormado(xml);
   if (wf !== true) return `XML mal formado: ${wf}`;
-  const bloques = [...xml.matchAll(RE_EVENTO)];
-  if (!bloques.length) return 'No hay ningún RegistroEvento.';
-  if (bloques.length > MAX_EVENTOS) return `Como mucho ${MAX_EVENTOS} eventos por lote.`;
-  const docs = elementosAutonomos(xml, bloques.map((b): [number, number] => [b.index, b.index + b[0].length]));
+  const rangos = buscarElementos(xml, (n) => n === 'RegistroEvento', MAX_EVENTOS);
+  if (!rangos.length) return 'No hay ningún RegistroEvento.';
+  if (rangos.length > MAX_EVENTOS) return `Como mucho ${MAX_EVENTOS} eventos por lote.`;
+  const docs = elementosAutonomos(xml, rangos);
 
   const problemas: Problema[] = [], avisos: Problema[] = [];
   const firmas = { validas: 0, noValidas: 0, ausentes: 0 };

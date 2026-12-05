@@ -143,12 +143,37 @@ export function elementosAutonomos(xml: string, rangos: Array<[number, number]>)
   });
 }
 
+const sinPrefijo = (nombre: string) => nombre.slice(nombre.indexOf(':') + 1);
+
+/**
+ * Rangos [ini, fin) de los elementos con es(nombre local, nombre local del padre), sin contar los anidados en uno ya
+ * encontrado. Una sola pasada lineal que salta comentarios, CDATA e instrucciones; para al pasar de max.
+ * El XML debe estar bien formado (bienFormado) antes de llamarla.
+ */
+export function buscarElementos(xml: string, es: (nombre: string, padre: string | undefined) => boolean, max = Infinity): Array<[number, number]> {
+  const pila: string[] = [], rangos: Array<[number, number]> = [];
+  let abierto = -1, ini = 0; // profundidad del elemento encontrado que sigue abierto
+  for (const m of xml.matchAll(RE_ETIQUETA)) {
+    if (m[2] === undefined) continue;
+    if (m[1]) {
+      pila.pop();
+      if (pila.length === abierto) { rangos.push([ini, m.index + m[0].length]); abierto = -1; }
+    } else {
+      if (abierto < 0 && es(sinPrefijo(m[2]), pila[pila.length - 1])) {
+        if (m[4]) rangos.push([m.index, m.index + m[0].length]);
+        else { abierto = pila.length; ini = m.index; }
+      }
+      if (!m[4]) pila.push(sinPrefijo(m[2]));
+    }
+    if (rangos.length > max) break;
+  }
+  return rangos;
+}
+
 /** RegistroAlta / RegistroAnulacion de cada RegistroFactura del sobre, como documentos autónomos y en orden. */
 export function registrosAutonomos(xml: string): string[] {
-  return elementosAutonomos(xml, [...xml.matchAll(RE_REGISTRO)].map((b): [number, number] => [
-    b.index + b[0].search(/<(?:[\w.-]+:)?Registro(?:Alta|Anulacion)\b/),
-    b.index + b[0].search(/<\/(?:[\w.-]+:)?RegistroFactura\s*>$/),
-  ])).map((r) => r.trimEnd());
+  const rangos = buscarElementos(xml, (n, padre) => padre === 'RegistroFactura' && (n === 'RegistroAlta' || n === 'RegistroAnulacion'));
+  return elementosAutonomos(xml, rangos).map((r) => r.trimEnd());
 }
 
 // --- Lectura ---------------------------------------------------------------------------------
