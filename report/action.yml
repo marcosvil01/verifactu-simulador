@@ -1,0 +1,30 @@
+name: Informe del simulador VERI*FACTU
+description: Lee el informe de conformidad del simulador, lo resume en el job y falla si no es «apto».
+author: marcosvil01
+branding:
+  icon: check-square
+  color: blue
+
+inputs:
+  url:
+    description: URL base del simulador. Vacío = la que dejó marcosvil01/verifactu-simulador en este job (o http://127.0.0.1:8080).
+    default: ""
+  require-apto:
+    description: Si es true, el paso falla cuando el resultado no es «apto».
+    default: "true"
+
+outputs:
+  resultado:
+    description: Resultado del informe, «apto» o «no apto».
+    value: ${{ steps.informe.outputs.resultado }}
+
+runs:
+  using: composite
+  steps:
+    - name: Informe de conformidad
+      id: informe
+      shell: bash
+      env:
+        URL_SIMULADOR: ${{ inputs.url }}
+        EXIGIR_APTO: ${{ inputs.require-apto }}
+      run: node "$GITHUB_ACTION_PATH/informe.mjs"

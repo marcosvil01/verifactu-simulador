@@ -1,0 +1,72 @@
+name: Prueba de la acción
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  accion:
+    # Solo Linux: no está comprobado que un proceso lanzado con & desde Git Bash siga vivo entre pasos en Windows.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - id: sim
+        uses: ./
+        with:
+          port: "0"
+          wait: "0"
+
+      - name: Enviar un alta válida
+        env:
+          SOAP_URL: ${{ steps.sim.outputs.soap-url }}
+        run: |
+          respuesta=$(curl -fsS -H "Content-Type: text/xml; charset=UTF-8" --data-binary @examples/alta-primer-registro.xml "$SOAP_URL")
+          echo "$respuesta"
+          grep -q 'EstadoEnvio>Correcto<' <<< "$respuesta"
+
+      - id: informe
+        uses: ./report
+
+      - name: Comprobar el informe
+        env:
+          URL: ${{ steps.sim.outputs.url }}
+          RESULTADO: ${{ steps.informe.outputs.resultado }}
+        run: |
+          test "$RESULTADO" = "apto"
+          curl -fsS "$URL/_sim/report" | node -e '
+            const inf = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            if (inf.resultado !== "apto" || inf.totales.registros !== 1 || inf.totales.correctos !== 1) {
+              console.error(inf); process.exit(1);
+            }'
+
+      - name: Enviar un XML mal formado
+        env:
+          SOAP_URL: ${{ steps.sim.outputs.soap-url }}
+        run: |
+          curl -sS -o /dev/null -H "Content-Type: text/xml; charset=UTF-8" --data-binary "<roto" "$SOAP_URL"
+
+      - id: noapto
+        uses: ./report
+        with:
+          require-apto: "false"
+
+      - id: exige
+        uses: ./report
+        continue-on-error: true
+
+      - name: Comprobar que «no apto» se detecta y hace fallar el paso
+        env:
+          RESULTADO: ${{ steps.noapto.outputs.resultado }}
+          RESULTADO_PASO: ${{ steps.exige.outcome }}
+        run: |
+          test "$RESULTADO" = "no apto"
+          test "$RESULTADO_PASO" = "failure"

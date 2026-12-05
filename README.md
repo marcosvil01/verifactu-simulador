@@ -148,6 +148,47 @@ Los códigos inyectados con `/_sim/faults` (`type: "error"`) no cuentan como cul
 
 Úsalo al final de tus tests de extremo a extremo: `expect((await fetch(url + '/_sim/report').then(r => r.json())).resultado).toBe('apto')`.
 
+## Uso en GitHub Actions
+
+El repositorio es también una acción: arranca el simulador en segundo plano dentro de tu job, solo en `127.0.0.1`, y la subacción `report` exige «apto» al final.
+
+```yaml
+jobs:
+  verifactu:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: sim
+        uses: marcosvil01/verifactu-simulador@v1
+        with:
+          wait: 0                       # TiempoEsperaEnvio; 0 para que los tests no esperen
+          # port: 8080                  # 0 = uno libre
+          # censo: tests/censo.json     # ruta relativa a tu repositorio
+          # now: 2026-12-01T10:00:00+01:00
+      - name: Tests del SIF contra el simulador
+        env:
+          VERIFACTU_URL: ${{ steps.sim.outputs.soap-url }}
+        run: npm test                   # tu SIF lee la URL del servicio de VERIFACTU_URL
+      - uses: marcosvil01/verifactu-simulador/report@v1
+        if: ${{ !cancelled() }}
+```
+
+| Entrada | Por defecto | Qué hace |
+|---|---|---|
+| `port` | 8080 | Puerto en 127.0.0.1 (0 = uno libre) |
+| `wait` | 60 | `TiempoEsperaEnvio` en las respuestas |
+| `censo` | (sin censo) | JSON del censo simulado |
+| `now` | (hora real) | Fecha ISO-8601 con la que arranca el reloj |
+| `node-version` | (la del runner) | Node que se instala; vacío usa el del runner si es 20 o superior y, si no, instala Node 24 |
+
+Salidas: `url` (`http://127.0.0.1:PUERTO`, para `/_sim/*`) y `soap-url` (el servicio VERI*FACTU). La acción compila el simulador con su `pnpm-lock.yaml` (pnpm vía `npx`, sin instalarlo aparte), espera hasta 30 s a que responda y deja el log en `$RUNNER_TEMP/verifactu-simulador.log`.
+
+`report` lee `/_sim/report`, escribe la tabla de comprobaciones en el log y en el resumen del job, y falla si el resultado no es «apto». Con `require-apto: false` solo informa; su salida `resultado` vale `apto` o `no apto`. Si no le pasas `url`, usa la del simulador arrancado en el mismo job.
+
+La prueba de la propia acción (`.github/workflows/action-test.yml`) corre en `ubuntu-latest`. En Windows no está comprobado que el proceso en segundo plano siga vivo entre pasos.
+
 ## Seguridad y límites
 
 Es una herramienta local de pruebas, sin autenticación.

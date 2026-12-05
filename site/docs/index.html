@@ -244,6 +244,7 @@
 <li class="dx-toc__d2"><a href="#cómo-apuntar-tu-sif-al-simulador">Cómo apuntar tu SIF al simulador</a></li>
 <li class="dx-toc__d2"><a href="#administración-e-inyección-de-fallos">Administración e inyección de fallos</a></li>
 <li class="dx-toc__d2"><a href="#informe-de-conformidad">Informe de conformidad</a></li>
+<li class="dx-toc__d2"><a href="#uso-en-github-actions">Uso en GitHub Actions</a></li>
 <li class="dx-toc__d2"><a href="#seguridad-y-límites">Seguridad y límites</a></li>
 <li class="dx-toc__d2"><a href="#qué-se-simula-y-qué-no">Qué se simula y qué no</a></li>
 <li class="dx-toc__d2"><a href="#desarrollo">Desarrollo</a></li>
@@ -380,6 +381,40 @@ curl -X POST localhost:8080/_sim/faults -H &quot;Content-Type: application/json&
 </tbody></table></div>
 <p>Los códigos inyectados con <code>/_sim/faults</code> (<code>type: &quot;error&quot;</code>) no cuentan como culpa del SIF. El seguimiento de reenvíos usa solo <code>NumSerieFactura</code>. El control de flujo se mide con el reloj del simulador. Si tus tests usan una hora simulada en el SIF, ponla también aquí antes de cada envío (<code>POST /_sim/clock</code> con <code>now</code>). Con <code>&quot;fijo&quot;: true</code> el tiempo no avanza: adelántalo entre envíos o el control de flujo dará fallo.</p>
 <p>Úsalo al final de tus tests de extremo a extremo: <code>expect((await fetch(url + &#39;/_sim/report&#39;).then(r =&gt; r.json())).resultado).toBe(&#39;apto&#39;)</code>.</p>
+<h2 id="uso-en-github-actions">Uso en GitHub Actions<a class="dx-anchor" href="#uso-en-github-actions" aria-label="Enlace a esta sección">#</a></h2>
+<p>El repositorio es también una acción: arranca el simulador en segundo plano dentro de tu job, solo en <code>127.0.0.1</code>, y la subacción <code>report</code> exige «apto» al final.</p>
+<div class="ui ui-panel term dx-code"><div class="term__head"><span>YAML</span><button class="dx-copy" type="button" hidden>Copiar</button></div><pre tabindex="0"><code>jobs:
+  verifactu:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: sim
+        uses: marcosvil01/verifactu-simulador@v1
+        with:
+          wait: 0                       # TiempoEsperaEnvio; 0 para que los tests no esperen
+          # port: 8080                  # 0 = uno libre
+          # censo: tests/censo.json     # ruta relativa a tu repositorio
+          # now: 2026-12-01T10:00:00+01:00
+      - name: Tests del SIF contra el simulador
+        env:
+          VERIFACTU_URL: ${{ steps.sim.outputs.soap-url }}
+        run: npm test                   # tu SIF lee la URL del servicio de VERIFACTU_URL
+      - uses: marcosvil01/verifactu-simulador/report@v1
+        if: ${{ !cancelled() }}</code></pre></div>
+<div class="ui ui-panel dx-table" data-cols="3" tabindex="0"><table>
+<thead><tr><th scope="col">Entrada</th><th scope="col">Por defecto</th><th scope="col">Qué hace</th></tr></thead>
+<tbody>
+<tr><td><code>port</code></td><td>8080</td><td>Puerto en 127.0.0.1 (0 = uno libre)</td></tr>
+<tr><td><code>wait</code></td><td>60</td><td><code>TiempoEsperaEnvio</code> en las respuestas</td></tr>
+<tr><td><code>censo</code></td><td>(sin censo)</td><td>JSON del censo simulado</td></tr>
+<tr><td><code>now</code></td><td>(hora real)</td><td>Fecha ISO-8601 con la que arranca el reloj</td></tr>
+<tr><td><code>node-version</code></td><td>(la del runner)</td><td>Node que se instala; vacío usa el del runner si es 20 o superior y, si no, instala Node 24</td></tr>
+</tbody></table></div>
+<p>Salidas: <code>url</code> (<code>http://127.0.0.1:PUERTO</code>, para <code>/_sim/*</code>) y <code>soap-url</code> (el servicio VERI*FACTU). La acción compila el simulador con su <code>pnpm-lock.yaml</code> (pnpm vía <code>npx</code>, sin instalarlo aparte), espera hasta 30 s a que responda y deja el log en <code>$RUNNER_TEMP/verifactu-simulador.log</code>.</p>
+<p><code>report</code> lee <code>/_sim/report</code>, escribe la tabla de comprobaciones en el log y en el resumen del job, y falla si el resultado no es «apto». Con <code>require-apto: false</code> solo informa; su salida <code>resultado</code> vale <code>apto</code> o <code>no apto</code>. Si no le pasas <code>url</code>, usa la del simulador arrancado en el mismo job.</p>
+<p>La prueba de la propia acción (<code>.github/workflows/action-test.yml</code>) corre en <code>ubuntu-latest</code>. En Windows no está comprobado que el proceso en segundo plano siga vivo entre pasos.</p>
 <h2 id="seguridad-y-límites">Seguridad y límites<a class="dx-anchor" href="#seguridad-y-límites" aria-label="Enlace a esta sección">#</a></h2>
 <p>Es una herramienta local de pruebas, sin autenticación.</p>
 <ul>

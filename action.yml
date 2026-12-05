@@ -1,0 +1,100 @@
+name: Simulador VERI*FACTU
+description: Arranca en segundo plano el simulador local del servicio VERI*FACTU de la AEAT para probar tu SIF en CI.
+author: marcosvil01
+branding:
+  icon: check-square
+  color: blue
+
+inputs:
+  port:
+    description: Puerto HTTP en 127.0.0.1 (0 = uno libre; mira la salida url).
+    default: "8080"
+  wait:
+    description: Valor de TiempoEsperaEnvio en las respuestas, en segundos.
+    default: "60"
+  censo:
+    description: Ruta (relativa al workspace) a un JSON [{"nif", "nombre"}] para activar el censo simulado.
+    default: ""
+  now:
+    description: Fecha ISO-8601 con la que arranca el reloj del simulador (p. ej. 2026-12-01T10:00:00+01:00).
+    default: ""
+  node-version:
+    description: Versión de Node que se instala. Vacío = usa el Node del runner si es 20 o superior; si no, instala Node 24.
+    default: ""
+
+outputs:
+  url:
+    description: URL base del simulador, p. ej. http://127.0.0.1:8080
+    value: ${{ steps.arrancar.outputs.url }}
+  soap-url:
+    description: URL del servicio SOAP VERI*FACTU del simulador.
+    value: ${{ steps.arrancar.outputs.soap-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Comprobar Node
+      id: node
+      shell: bash
+      env:
+        NODE_VERSION: ${{ inputs.node-version }}
+      run: |
+        if [ -n "$NODE_VERSION" ]; then
+          echo "version=$NODE_VERSION" >> "$GITHUB_OUTPUT"
+        elif mayor=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null) && [ "$mayor" -ge 20 ]; then
+          echo "Se usa el Node $(node -v) del runner."
+        else
+          echo "version=24" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Instalar Node
+      if: steps.node.outputs.version != ''
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ steps.node.outputs.version }}
+
+    - name: Instalar dependencias y compilar
+      shell: bash
+      # npx con versión fija: funciona sin pnpm global y sin corepack (que Node 25 ya no trae).
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        npx --yes pnpm@10.15.1 install --frozen-lockfile
+        npx --yes pnpm@10.15.1 build
+
+    - name: Arrancar el simulador
+      id: arrancar
+      shell: bash
+      env:
+        PUERTO: ${{ inputs.port }}
+        ESPERA: ${{ inputs.wait }}
+        CENSO: ${{ inputs.censo }}
+        AHORA: ${{ inputs.now }}
+      run: |
+        log="${RUNNER_TEMP:-/tmp}/verifactu-simulador.log"
+        args=(--host 127.0.0.1 --port "$PUERTO" --wait "$ESPERA")
+        if [ -n "$CENSO" ]; then args+=(--censo "$CENSO"); fi
+        if [ -n "$AHORA" ]; then args+=(--now "$AHORA"); fi
+        nohup node "$GITHUB_ACTION_PATH/dist/cli.js" "${args[@]}" > "$log" 2>&1 < /dev/null &
+        pid=$!
+
+        # La URL se lee del log: así también funciona con port 0.
+        for _ in $(seq 1 60); do
+          if ! kill -0 "$pid" 2>/dev/null; then
+            cat "$log"
+            echo "::error title=verifactu-simulador::El simulador se cerró al arrancar. Revisa las entradas (port, wait, censo, now) y el log de arriba."
+            exit 1
+          fi
+          url=$(sed -n 's/^Simulador VERI\*FACTU escuchando en \(http:[^ ]*\).*/\1/p' "$log")
+          if [ -n "$url" ] && curl -fsS -o /dev/null "$url/_sim/report"; then
+            cat "$log"
+            echo "url=$url" >> "$GITHUB_OUTPUT"
+            echo "soap-url=$url/wlpl/TIKE-CONT/ws/SistemaFacturacion/VerifactuSOAP" >> "$GITHUB_OUTPUT"
+            echo "VERIFACTU_SIMULADOR_URL=$url" >> "$GITHUB_ENV"
+            echo "Log del simulador: $log"
+            exit 0
+          fi
+          sleep 0.5
+        done
+        cat "$log"
+        echo "::error title=verifactu-simulador::El simulador no respondió en 30 s."
+        exit 1
