@@ -1,12 +1,18 @@
 import { randomBytes } from 'node:crypto';
+import { enCenso, nifValido, nombreCoincide, type Censo } from './censo.js';
 import { err, type ErrorAeat } from './errores.js';
 import { camposAnulacion, cadenaHuella, camposAlta, huella, huellaAltaValida, type DatosAlta } from './hash.js';
+import type { Informe } from './informe.js';
+import type { Reloj } from './reloj.js';
 import { claveFactura, type EstadoGuardado, type Registro, type Store } from './store.js';
 import { bienFormado, camposIncorrectosPorRegistro, el, fault, NS, nodo, parsear, serializar, sobre, txt, validarSobre, type Nodo } from './xml.js';
 
 export interface Respuesta { status: number; body: string }
-/** forzar: devuelve (y consume) el código de error inyectado; solo se llama en RegFactuSistemaFacturacion. */
-export interface OpcionesSoap { tiempoEspera: number; forzar?: () => number | undefined }
+/**
+ * forzar: devuelve (y consume) el código de error inyectado; solo se llama en RegFactuSistemaFacturacion.
+ * reloj: hora simulada (por defecto la real). censo: censo simulado (sin él no se comprueban NIF). informe: informe de conformidad.
+ */
+export interface OpcionesSoap { tiempoEspera: number; forzar?: () => number | undefined; reloj?: Reloj; censo?: Censo; informe?: Informe }
 
 const faultAeat = (e: ErrorAeat, detalle = '') =>
   ({ status: 500, body: fault('env:Client', `Codigo[${e.codigo}].${e.texto}${detalle ? ` ${detalle}` : ''}`) });
@@ -36,18 +42,21 @@ const recortar = (s: string | undefined, n: number) => (s && s.length > n ? s.sl
 // --- Entrada ---------------------------------------------------------------------------------
 
 export async function procesarSoap(xml: string, store: Store, opts: OpcionesSoap): Promise<Respuesta> {
-  if (!xml.trim()) return faultAeat(err(4138));
+  const ahora = opts.reloj?.ahora() ?? new Date();
+  /** Rechazo del envío entero decidido por el simulador (los inyectados no pasan por aquí): cuenta en el informe. */
+  const rechazar = (e: ErrorAeat, detalle = '') => { opts.informe?.envioRechazado(e.codigo, ahora, detalle); return faultAeat(e, detalle); };
+  if (!xml.trim()) return rechazar(err(4138));
   // Sin DTD: nada de entidades externas ni expansión exponencial (los mensajes de la AEAT no llevan DOCTYPE).
-  if (/<!DOCTYPE/i.test(xml)) return faultAeat(err(4103), 'No se admite DOCTYPE.');
+  if (/<!DOCTYPE/i.test(xml)) return rechazar(err(4103), 'No se admite DOCTYPE.');
   const wf = bienFormado(xml);
-  if (wf !== true) return faultAeat(err(4103), wf);
+  if (wf !== true) return rechazar(err(4103), wf);
   const xsd = await validarSobre(xml);
   let incorrectos = new Map<number, string>();
   if (!xsd.valido) {
     const parseo = xsd.errores.find((e) => e.startsWith('parser error'));
-    if (parseo) return faultAeat(err(4103), parseo);
+    if (parseo) return rechazar(err(4103), parseo);
     const porRegistro = await camposIncorrectosPorRegistro(xml);
-    if (!porRegistro) return faultAeat(err(4102), xsd.errores.slice(0, 3).join(' | '));
+    if (!porRegistro) return rechazar(err(4102), xsd.errores.slice(0, 3).join(' | '));
     incorrectos = porRegistro;
   }
 
@@ -56,13 +65,36 @@ export async function procesarSoap(xml: string, store: Store, opts: OpcionesSoap
     const codigo = opts.forzar?.();
     const forzado = codigo === undefined ? undefined : err(codigo);
     if (forzado?.categoria === 'envio') return faultAeat(forzado);
-    return registrar(body.RegFactuSistemaFacturacion as Nodo, store, opts.tiempoEspera, incorrectos, forzado);
+    const peticion = body.RegFactuSistemaFacturacion as Nodo;
+    const cabecera = rechazoCabecera(peticion.Cabecera as Nodo, opts.censo);
+    if (cabecera) return rechazar(err(cabecera.codigo), cabecera.detalle);
+    return registrar(peticion, store, { ...opts, ahora }, incorrectos, forzado);
   }
   if (body.ConsultaFactuSistemaFacturacion) return consultar(body.ConsultaFactuSistemaFacturacion as Nodo, store);
   return { status: 500, body: fault('env:Client', 'Operación no soportada por este servicio') };
 }
 
 // --- RegFactuSistemaFacturacion --------------------------------------------------------------
+
+/**
+ * Cabecera contra el censo simulado. El 4104 por nombre y el 4116 / 4117 por letra de control son códigos simulados:
+ * la AEAT no publica qué código da en cada caso.
+ */
+function rechazoCabecera(cab: Nodo, censo: Censo | undefined): { codigo: number; detalle: string } | undefined {
+  if (nodo(cab, 'RemisionRequerimiento')) return { codigo: 4126, detalle: '' };
+  if (!censo) return undefined;
+  const nif = txt(cab, 'ObligadoEmision/NIF')!, rep = txt(cab, 'Representante/NIF');
+  if (!nifValido(nif)) return { codigo: 4116, detalle: '[simulador] Letra o dígito de control incorrecto.' };
+  if (!enCenso(censo, nif)) return { codigo: 4104, detalle: '[simulador] El NIF no está en el censo simulado.' };
+  if (!nombreCoincide(censo, nif, txt(cab, 'ObligadoEmision/NombreRazon'))) {
+    return { codigo: 4104, detalle: `[simulador] NombreRazon no coincide con el censo simulado: ${censo.get(nif.toUpperCase())}.` };
+  }
+  if (rep === undefined) return undefined;
+  if (!nifValido(rep)) return { codigo: 4117, detalle: '[simulador] Letra o dígito de control incorrecto.' };
+  if (!enCenso(censo, rep)) return { codigo: 4123, detalle: '' };
+  if (!nombreCoincide(censo, rep, txt(cab, 'Representante/NombreRazon'))) return { codigo: 4124, detalle: '' };
+  return undefined;
+}
 
 interface Linea {
   id: { IDEmisorFactura: string; NumSerieFactura: string; FechaExpedicionFactura: string };
@@ -74,18 +106,18 @@ interface Linea {
   duplicado?: Registro;
 }
 
-interface Contexto { store: Store; nif: string; hoy: string; csv: string; idPeticion: string; nifPresentador: string; ts: string }
+interface Contexto { store: Store; nif: string; hoy: string; csv: string; idPeticion: string; nifPresentador: string; ts: string; censo?: Censo }
 
-function registrar(peticion: Nodo, store: Store, tiempoEspera: number, incorrectos: Map<number, string>, forzado?: ErrorAeat): Respuesta {
+function registrar(peticion: Nodo, store: Store, opts: OpcionesSoap & { ahora: Date }, incorrectos: Map<number, string>, forzado?: ErrorAeat): Respuesta {
   const cab = peticion.Cabecera as Nodo;
-  if (nodo(cab, 'RemisionRequerimiento')) return faultAeat(err(4126));
-  const ahora = ahoraMadrid();
+  const madrid = ahoraMadrid(opts.ahora);
   const nif = txt(cab, 'ObligadoEmision/NIF')!;
   const ctx: Contexto = {
-    store, nif, hoy: ahora.ymd, csv: csv(), ts: ahora.iso,
-    idPeticion: `${Date.now()}${String(store.siguiente()).padStart(6, '0')}`,
+    store, nif, hoy: madrid.ymd, csv: csv(), ts: madrid.iso, censo: opts.censo,
+    idPeticion: `${opts.ahora.getTime()}${String(store.siguiente()).padStart(6, '0')}`,
     nifPresentador: txt(cab, 'Representante/NIF') ?? nif,
   };
+  const tiempoEspera = opts.tiempoEspera;
 
   const lineas = (peticion.RegistroFactura as Nodo[]).map((rf, i) => {
     const campo = incorrectos.get(i);
@@ -98,6 +130,17 @@ function registrar(peticion: Nodo, store: Store, tiempoEspera: number, incorrect
     return linea;
   });
   store.guardar();
+
+  const primero = peticion.RegistroFactura as Nodo[];
+  const reg0 = nodo(primero[0], 'RegistroAlta') ?? nodo(primero[0], 'RegistroAnulacion') ?? {};
+  opts.informe?.envio({
+    momento: opts.ahora, sif: claveCadena(reg0, nif), tiempoEspera, forzado: forzado !== undefined,
+    incidencia: txt(cab, 'RemisionVoluntaria/Incidencia') === 'S',
+    lineas: lineas.map((l) => ({
+      factura: claveFactura(l.id.IDEmisorFactura, l.id.NumSerieFactura, l.id.FechaExpedicionFactura), NumSerieFactura: l.id.NumSerieFactura,
+      tipo: l.op.TipoOperacion, subsanacion: l.op.Subsanacion === 'S', estado: l.estado, codigo: l.error?.codigo,
+    })),
+  });
 
   const estados = new Set(lineas.map((l) => l.estado));
   const estadoEnvio = estados.size === 1 && estados.has('Correcto') ? 'Correcto'
@@ -223,6 +266,12 @@ function evaluarAlta(alta: Nodo, ctx: Contexto): Evaluacion {
   const f2SobreLimite = tipo === 'F2' && !txt(alta, 'NumRegistroAcuerdoFacturacion') && txt(alta, 'FacturaSinIdentifDestinatarioArt61d') !== 'S'
     && detallesF2.reduce((s, d) => s + centimos(txt(d, 'BaseImponibleOimporteNoSujeto')) + centimos(txt(d, 'CuotaRepercutida')), 0) > 301000;
   const macrodato = Math.abs(centimos(datos.ImporteTotal)) >= 10000000000;
+  // Censo simulado: 1193 es el código de Destinatarios; para Tercero la AEAT tiene 1109 y 1110 con el mismo texto (se usa 1110, simulado).
+  const fueraDeCenso = (n: Nodo | undefined) => {
+    const nifN = txt(n, 'NIF');
+    return ctx.censo !== undefined && nifN !== undefined && (!nifValido(nifN) || !enCenso(ctx.censo, nifN) || !nombreCoincide(ctx.censo, nifN, txt(n, 'NombreRazon')));
+  };
+  const destinatarioFuera = ((nodo(alta, 'Destinatarios')?.IDDestinatario ?? []) as Nodo[]).some(fueraDeCenso);
   const rechazo =
     id.IDEmisorFactura !== ctx.nif ? 1108
     : /[^\x20-\x7E]|["'<>=]/.test(id.NumSerieFactura) ? 1130
@@ -238,6 +287,8 @@ function evaluarAlta(alta: Nodo, ctx: Contexto): Evaluacion {
     : emitida === 'T' && !tercero ? 1186
     : emitida === 'D' && !nodo(alta, 'Destinatarios') ? 1158
     : emitida === 'T' && txt(tercero, 'NIF') === id.IDEmisorFactura ? 1188
+    : destinatarioFuera ? 1193
+    : fueraDeCenso(tercero) ? 1110
     : f2SobreLimite ? 1150
     : esR && !tr ? 1114
     : !esR && tr ? 1115

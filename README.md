@@ -43,6 +43,9 @@ No es un producto de la AEAT ni está avalado por ella. Reproduce lo que dicen s
 - **Respuesta** `RespuestaRegFactuSistemaFacturacion` con `CSV` (solo si se acepta algún registro), `DatosPresentacion`, `Cabecera`, `TiempoEsperaEnvio`, `EstadoEnvio` (Correcto / ParcialmenteCorrecto / Incorrecto) y una `RespuestaLinea` por registro. En `test/soap.test.ts` cada respuesta 200 se valida contra `RespuestaSuministro.xsd` o `RespuestaConsultaLR.xsd`, igual que las de los tests de extremo a extremo. Las respuestas de error (SOAP Fault, HTTP) no se validan contra XSD.
 - **Cotejo de QR**: `GET /wlpl/TIKE-CONT/ValidarQR?nif=…&numserie=…&fecha=DD-MM-AAAA&importe=…` (añade `&formato=json` para respuesta JSON). Responde «Encontrada» / «No encontrada» y los errores de parámetros 1001–1004 y 2001–2006 de la especificación del QR.
 - **Inyección de fallos y administración** bajo `/_sim/` (no existe en la AEAT).
+- **Informe de conformidad** (`/_sim/report`): con lo que ha recibido, dice si tu SIF respeta el control de flujo, calcula bien la huella y la cadena, subsana sus rechazos y reenvía tras un fallo. Resultado «apto» / «no apto». Ver [Informe de conformidad](#informe-de-conformidad).
+- **Censo simulado** (opcional): una lista NIF + nombre que hace de censo de la AEAT, para probar los rechazos por NIF no identificado.
+- **Reloj simulado**: fija o adelanta la hora del simulador para probar fechas y plazos de forma reproducible.
 
 ## Cómo arrancarlo
 
@@ -60,6 +63,8 @@ node dist/cli.js --port 8080 --data datos.json --wait 60
 | `--host` | 127.0.0.1 | Interfaz. Pon `0.0.0.0` solo si el SIF corre en otra máquina o contenedor |
 | `--data` | (en memoria) | Guarda el estado en ese JSON y lo recupera al arrancar |
 | `--wait` | 60 | Valor de `TiempoEsperaEnvio` en las respuestas |
+| `--censo` | (sin censo) | JSON `[{"nif": "…", "nombre": "…"}]`: activa el censo simulado |
+| `--now` | (hora real) | Arranca con el reloj fijo en esa fecha ISO-8601 |
 
 ## Cómo apuntar tu SIF al simulador
 
@@ -90,8 +95,13 @@ curl -X POST -H "Content-Type: text/xml; charset=UTF-8" \
 | `GET /_sim/faults` | Fallos pendientes |
 | `POST /_sim/faults` | Añade un fallo (JSON, ver abajo) |
 | `DELETE /_sim/faults` | Borra los fallos pendientes |
+| `GET /_sim/report` | Informe de conformidad en JSON (`?formato=html` para verlo en el navegador) |
+| `GET` / `POST` / `DELETE /_sim/clock` | Hora del simulador; `{"now": "2026-12-01T10:00:00+01:00"}` la fija, `{"offsetMs": 86400000}` la adelanta, `DELETE` vuelve a la real |
+| `GET` / `PUT` / `DELETE /_sim/censo` | Censo simulado (lista `[{"nif", "nombre"}]`, como mucho 10000; cada NIF debe tener bien la letra o dígito de control) |
 
-Los `POST` a `/_sim/` exigen `Content-Type: application/json` (si no, 415). Cada fallo se aplica a las `count` peticiones SOAP siguientes (por defecto 1), en orden de llegada. Los de `type: "error"` solo los consume `RegFactuSistemaFacturacion`: una consulta no los gasta.
+`reset` borra registros, cadenas, fallos y el informe, pero no el censo ni el reloj: son configuración.
+
+Los `POST` y `PUT` a `/_sim/` exigen `Content-Type: application/json` (si no, 415). Cada fallo se aplica a las `count` peticiones SOAP siguientes (por defecto 1), en orden de llegada. Los de `type: "error"` solo los consume `RegFactuSistemaFacturacion`: una consulta no los gasta.
 
 ```sh
 # Los 3 próximos envíos responden con el código 1100 en cada línea
@@ -103,6 +113,27 @@ curl -X POST localhost:8080/_sim/faults -H "Content-Type: application/json" -d '
 ```
 
 Con `type: "error"` el efecto depende del grupo del código en `errores.properties`: los de «rechazo del envío completo» (41xx, 35xx…) devuelven SOAP Fault; los de «rechazo de la factura» (1xxx, 3xxx) marcan cada línea `Incorrecto` y no se guarda nada; los de «aceptación» (2xxx) marcan las líneas `AceptadoConErrores` y sí se guardan.
+
+## Informe de conformidad
+
+`GET /_sim/report` resume lo que el simulador ha visto desde el último `reset`. Cada comprobación sale `ok`, `aviso` o `fallo`, con el número de casos y hasta 5 ejemplos. Si hay algún `fallo`, el resultado es «no apto».
+
+| Comprobación | Si hay casos | Qué mira |
+|---|---|---|
+| Control de flujo | fallo | Un envío del mismo SIF y obligado antes de que pase el `TiempoEsperaEnvio` de la respuesta anterior, con menos de 1000 registros (Orden HAC/1177/2024, art. 16.2) |
+| Huella incorrecta (2000) | fallo | La huella no coincide con la recalculada |
+| Encadenamiento (2002, 2003, 2007, 2008) | fallo | `RegistroAnterior` mal formado o que no es el último recibido, igual al propio, o `PrimerRegistro` repetido |
+| Envíos rechazados enteros | fallo | XML mal formado, fuera del XSD, vacío o con la cabecera rechazada (41xx) |
+| Importes (2005, 2006) | aviso | `ImporteTotal` o `CuotaTotal` no cuadran con el desglose |
+| Registros rechazados | aviso | Rechazos de negocio (1xxx) |
+| Rechazos sin subsanar | aviso | Rechazos que después no se aceptaron con otra alta o una subsanación |
+| Altas duplicadas (3000) | aviso | El SIF reenvió una factura ya registrada sin consultar antes |
+| Anulaciones o subsanaciones de inexistentes (3002) | aviso | |
+| Reenvíos tras un fallo inyectado | aviso si queda alguno | Tras un `http` o `soap-fault` inyectado, si los registros se reenviaron y cuántos con `Incidencia=S`. Es informativo: cuándo marcar la incidencia depende de cuánto tarde el SIF |
+
+Los códigos inyectados con `/_sim/faults` (`type: "error"`) no cuentan como culpa del SIF. El seguimiento de reenvíos usa solo `NumSerieFactura`. Con el reloj fijo el tiempo no avanza: entre envíos, adelántalo con `POST /_sim/clock` o el control de flujo dará fallo.
+
+Úsalo al final de tus tests de extremo a extremo: `expect((await fetch(url + '/_sim/report').then(r => r.json())).resultado).toBe('apto')`.
 
 ## Seguridad y límites
 
@@ -120,8 +151,13 @@ Es una herramienta local de pruebas, sin autenticación.
 - **Registro con un valor inválido en `IDFactura`** (o en el `IDFactura` de una anulación): se rechaza el envío entero con Fault 4102, porque una línea `Incorrecto 1100` tendría que repetir ese valor y la respuesta dejaría de cumplir el XSD. No se sabe qué devuelve la AEAT en este caso.
 - **Un solo código por línea.** Si un registro tiene varios errores, se devuelve el primero: primero los rechazos y luego los avisos. El orden exacto de prioridad de la AEAT no está publicado.
 - **CSV**: 16 caracteres alfanuméricos aleatorios. No tiene el formato real ni se puede verificar.
-- **Sin firma, sin certificado ni censo.** No se comprueba la firma XAdES (`ds:Signature`), ni que los NIF existan, ni los apoderamientos (4104–4112, 1109, 2001…).
-- **Control de flujo**: `TiempoEsperaEnvio` es fijo (`--wait`) y no se penaliza a quien envía antes de tiempo.
+- **Sin firma ni certificado.** No se comprueba la firma XAdES (`ds:Signature`) ni los apoderamientos (4108–4112, 2001…).
+- **Censo simulado.** Solo si lo configuras (`--censo` o `PUT /_sim/censo`); si no, cualquier NIF vale, como hasta ahora. Con censo:
+  - Cabecera: `ObligadoEmision` con letra o dígito de control incorrecto → 4116; fuera del censo → 4104; con otro `NombreRazon` → 4104 (**código simulado**: la AEAT no publica uno para el nombre). `Representante`: 4117 / 4123 / 4124. Todos rechazan el envío entero.
+  - Por registro: un `IDDestinatario` con NIF fuera del censo, con letra de control incorrecta o con otro nombre → 1193. NIF de `Tercero` → 1110 (**código simulado**: 1109 y 1110 tienen el mismo texto y la AEAT no dice a qué bloque va cada uno). Los `IDOtro` no se comprueban.
+  - El nombre se compara sin mayúsculas, tildes ni espacios repetidos (supuesto: la AEAT no publica cómo compara).
+- **Control de flujo**: `TiempoEsperaEnvio` es fijo (`--wait`) y no se penaliza a quien envía antes de tiempo: se anota como fallo en el informe de conformidad.
+- **Reloj**: con `/_sim/clock` o `--now`, las validaciones de fechas (1112, 1152…), `TimestampPresentacion` y el informe usan la hora simulada.
 - **SOAP Fault**: HTTP 500 y `faultcode` `env:Client`, como manda SOAP 1.1. El formato `Codigo[NNNN].texto` copia el ejemplo del manual; el contenido exacto de `detail` de la AEAT no se reproduce.
 - **Consulta**: filtra por `ObligadoEmision` (o `Destinatario`), `PeriodoImputacion` (año y mes de la **fecha de expedición**, supuesto) y `NumSerieFactura`. Ignora el resto de filtros. Nunca pagina (`IndicadorPaginacion=N`).
 - **QR**: «Encontrada» solo si la factura existe, no está anulada y el importe coincide con `ImporteTotal` (supuesto, a partir del ejemplo 9.1.2.2). La respuesta HTML es mínima, no la página de la Sede.

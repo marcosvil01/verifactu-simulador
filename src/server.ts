@@ -1,6 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { leerCenso, type Censo } from './censo.js';
 import { err } from './errores.js';
+import { Informe } from './informe.js';
 import { validarQr } from './qr.js';
+import { Reloj } from './reloj.js';
 import { procesarSoap } from './soap.js';
 import { Store } from './store.js';
 import { fault } from './xml.js';
@@ -18,12 +21,18 @@ export type Fallo =
   | { type: 'http'; status: number; count: number }
   | { type: 'delay'; ms: number; count: number };
 
-export interface OpcionesServidor { store?: Store; tiempoEspera?: number }
+export interface OpcionesServidor { store?: Store; tiempoEspera?: number; censo?: Censo; reloj?: Reloj }
 
-export function crearServidor(opts: OpcionesServidor = {}): Server & { store: Store; fallos: Fallo[] } {
+export interface Simulador { store: Store; fallos: Fallo[]; reloj: Reloj; informe: Informe; censo: { actual?: Censo } }
+
+export function crearServidor(opts: OpcionesServidor = {}): Server & Simulador {
   const store = opts.store ?? new Store();
   const tiempoEspera = opts.tiempoEspera ?? 60;
   const fallos: Fallo[] = [];
+  const reloj = opts.reloj ?? new Reloj();
+  const informe = new Informe();
+  // El censo es configuración: reset no lo borra.
+  const censo: { actual?: Censo } = { actual: opts.censo };
 
   /** Consume el primer fallo pendiente si cumple la condición (cada uno vale para N peticiones SOAP). */
   function tomarFallo(cumple: (f: Fallo) => boolean): Fallo | undefined {
@@ -54,10 +63,11 @@ export function crearServidor(opts: OpcionesServidor = {}): Server & { store: St
       if (cuerpo === null) return demasiadoGrande(res);
       const f = tomarFallo((x) => x.type !== 'error'); // los 'error' solo los consume RegFactu
       if (f?.type === 'delay') await new Promise((r) => setTimeout(r, f.ms));
+      if (f?.type === 'http' || f?.type === 'soap-fault') informe.falloInyectado(f.type, numerosDeSerie(cuerpo), reloj.ahora());
       if (f?.type === 'http') return enviar(f.status, 'text/plain; charset=utf-8', `Error HTTP ${f.status} simulado`);
       if (f?.type === 'soap-fault') return xml(500, fault('env:Server', f.faultstring ?? 'Error técnico simulado'));
       const forzar = () => { const e = tomarFallo((x) => x.type === 'error'); return e?.type === 'error' ? e.code : undefined; };
-      const r = await procesarSoap(cuerpo, store, { tiempoEspera, forzar });
+      const r = await procesarSoap(cuerpo, store, { tiempoEspera, forzar, reloj, censo: censo.actual, informe });
       return xml(r.status, r.body);
     }
 
@@ -68,14 +78,42 @@ export function crearServidor(opts: OpcionesServidor = {}): Server & { store: St
 
     // --- Administración del simulador (no existe en la AEAT) ---
     // Exigir JSON obliga al navegador a hacer preflight CORS, que este servidor nunca concede.
-    if (url.pathname.startsWith('/_sim/') && req.method === 'POST' && !/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
+    if (url.pathname.startsWith('/_sim/') && (req.method === 'POST' || req.method === 'PUT') && !/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
       return enviar(415, 'text/plain; charset=utf-8', 'Content-Type debe ser application/json');
     }
     if (url.pathname === '/_sim/records' && req.method === 'GET') return json(200, Object.values(store.datos.registros));
     if (url.pathname === '/_sim/reset' && req.method === 'POST') {
       store.reset();
       fallos.length = 0;
+      informe.reset();
       return json(200, { ok: true });
+    }
+    if (url.pathname === '/_sim/report' && req.method === 'GET') {
+      return url.searchParams.get('formato') === 'html'
+        ? enviar(200, 'text/html; charset=utf-8', informe.html())
+        : json(200, informe.generar());
+    }
+    if (url.pathname === '/_sim/clock') {
+      if (req.method === 'GET') return json(200, reloj.estado());
+      if (req.method === 'DELETE') { reloj.real(); return json(200, reloj.estado()); }
+      if (req.method === 'POST') {
+        const cuerpo = await leerCuerpo(req);
+        if (cuerpo === null) return demasiadoGrande(res);
+        const error = reloj.configurar(leerJson(cuerpo));
+        return error ? json(400, { error }) : json(200, reloj.estado());
+      }
+    }
+    if (url.pathname === '/_sim/censo') {
+      if (req.method === 'GET') return json(200, [...(censo.actual ?? new Map()).entries()].map(([nif, nombre]) => ({ nif, nombre })));
+      if (req.method === 'DELETE') { censo.actual = undefined; return json(200, { ok: true }); }
+      if (req.method === 'PUT') {
+        const cuerpo = await leerCuerpo(req);
+        if (cuerpo === null) return demasiadoGrande(res);
+        const leido = leerCenso(leerJson(cuerpo));
+        if (typeof leido === 'string') return json(400, { error: leido });
+        censo.actual = leido;
+        return json(200, { ok: true, entradas: leido.size });
+      }
     }
     if (url.pathname === '/_sim/faults') {
       if (req.method === 'GET') return json(200, fallos);
@@ -100,7 +138,22 @@ export function crearServidor(opts: OpcionesServidor = {}): Server & { store: St
       }
     });
   });
-  return Object.assign(servidor, { store, fallos });
+  return Object.assign(servidor, { store, fallos, reloj, informe, censo });
+}
+
+/**
+ * NumSerieFactura de los registros de una petición que no se procesa (fallo inyectado), para el informe. Sin validar el XML.
+ * Solo dentro de IDFactura: el de RegistroAnterior es otro registro, que no hay que reenviar.
+ */
+function numerosDeSerie(xml: string): string[] {
+  return [...xml.matchAll(/<(?:[\w.-]+:)?IDFactura>([\s\S]*?)<\/(?:[\w.-]+:)?IDFactura>/g)]
+    .map((m) => /<(?:[\w.-]+:)?NumSerieFactura(?:Anulada)?>([^<]{1,60})</.exec(m[1])?.[1])
+    .filter((n): n is string => n !== undefined)
+    .slice(0, 1000);
+}
+
+function leerJson(cuerpo: string): unknown {
+  try { return JSON.parse(cuerpo); } catch { return undefined; }
 }
 
 function origenDe(origin: string): string {
