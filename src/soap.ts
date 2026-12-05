@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { enCenso, nifValido, nombreCoincide, type Censo } from './censo.js';
 import { err, type ErrorAeat } from './errores.js';
 import { camposAnulacion, cadenaHuella, camposAlta, huella, huellaAltaValida, type DatosAlta } from './hash.js';
-import type { Informe } from './informe.js';
+import { numerosDeSerie, type Informe } from './informe.js';
 import type { Reloj } from './reloj.js';
 import { claveFactura, type EstadoGuardado, type Registro, type Store } from './store.js';
 import { bienFormado, camposIncorrectosPorRegistro, el, fault, NS, nodo, parsear, serializar, sobre, txt, validarSobre, type Nodo } from './xml.js';
@@ -64,7 +64,10 @@ export async function procesarSoap(xml: string, store: Store, opts: OpcionesSoap
   if (body.RegFactuSistemaFacturacion) {
     const codigo = opts.forzar?.();
     const forzado = codigo === undefined ? undefined : err(codigo);
-    if (forzado?.categoria === 'envio') return faultAeat(forzado);
+    if (forzado?.categoria === 'envio') {
+      opts.informe?.falloInyectado(`error ${forzado.codigo}`, numerosDeSerie(xml), ahora);
+      return faultAeat(forzado);
+    }
     const peticion = body.RegFactuSistemaFacturacion as Nodo;
     const cabecera = rechazoCabecera(peticion.Cabecera as Nodo, opts.censo);
     if (cabecera) return rechazar(err(cabecera.codigo), cabecera.detalle);

@@ -18,7 +18,11 @@ export function nifValido(nif: string): boolean {
     suma += i % 2 === 0 ? Math.floor((d * 2) / 10) + ((d * 2) % 10) : d;
   });
   const control = (10 - (suma % 10)) % 10;
-  return juridica[3] === String(control) || juridica[3] === 'JABCDEFGHI'[control];
+  const letra = 'JABCDEFGHI'[control], digito = String(control), tipo = juridica[1];
+  // N, P, Q, R, S, W llevan letra de control; A, B, E, H, dígito; el resto, cualquiera de los dos.
+  if ('NPQRSW'.includes(tipo)) return juridica[3] === letra;
+  if ('ABEH'.includes(tipo)) return juridica[3] === digito;
+  return juridica[3] === letra || juridica[3] === digito;
 }
 
 /** Comparación de nombres sin mayúsculas, tildes ni espacios repetidos. */

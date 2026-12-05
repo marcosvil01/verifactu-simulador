@@ -64,7 +64,7 @@ node dist/cli.js --port 8080 --data datos.json --wait 60
 | `--data` | (en memoria) | Guarda el estado en ese JSON y lo recupera al arrancar |
 | `--wait` | 60 | Valor de `TiempoEsperaEnvio` en las respuestas |
 | `--censo` | (sin censo) | JSON `[{"nif": "…", "nombre": "…"}]`: activa el censo simulado |
-| `--now` | (hora real) | Arranca con el reloj fijo en esa fecha ISO-8601 |
+| `--now` | (hora real) | Arranca con el reloj en esa fecha ISO-8601; sigue corriendo |
 
 ## Cómo apuntar tu SIF al simulador
 
@@ -96,7 +96,7 @@ curl -X POST -H "Content-Type: text/xml; charset=UTF-8" \
 | `POST /_sim/faults` | Añade un fallo (JSON, ver abajo) |
 | `DELETE /_sim/faults` | Borra los fallos pendientes |
 | `GET /_sim/report` | Informe de conformidad en JSON (`?formato=html` para verlo en el navegador) |
-| `GET` / `POST` / `DELETE /_sim/clock` | Hora del simulador; `{"now": "2026-12-01T10:00:00+01:00"}` la fija, `{"offsetMs": 86400000}` la adelanta, `DELETE` vuelve a la real |
+| `GET` / `POST` / `DELETE /_sim/clock` | Hora del simulador. `{"now": "2026-12-01T10:00:00+01:00"}` la pone y el reloj sigue corriendo; con `"fijo": true` se congela. `{"offsetMs": 86400000}` la adelanta. `DELETE` vuelve a la real |
 | `GET` / `PUT` / `DELETE /_sim/censo` | Censo simulado (lista `[{"nif", "nombre"}]`, como mucho 10000; cada NIF debe tener bien la letra o dígito de control) |
 
 `reset` borra registros, cadenas, fallos y el informe, pero no el censo ni el reloj: son configuración.
@@ -131,7 +131,7 @@ Con `type: "error"` el efecto depende del grupo del código en `errores.properti
 | Anulaciones o subsanaciones de inexistentes (3002) | aviso | |
 | Reenvíos tras un fallo inyectado | aviso si queda alguno | Tras un `http` o `soap-fault` inyectado, si los registros se reenviaron y cuántos con `Incidencia=S`. Es informativo: cuándo marcar la incidencia depende de cuánto tarde el SIF |
 
-Los códigos inyectados con `/_sim/faults` (`type: "error"`) no cuentan como culpa del SIF. El seguimiento de reenvíos usa solo `NumSerieFactura`. Con el reloj fijo el tiempo no avanza: entre envíos, adelántalo con `POST /_sim/clock` o el control de flujo dará fallo.
+Los códigos inyectados con `/_sim/faults` (`type: "error"`) no cuentan como culpa del SIF. El seguimiento de reenvíos usa solo `NumSerieFactura`. El control de flujo se mide con el reloj del simulador. Si tus tests usan una hora simulada en el SIF, ponla también aquí antes de cada envío (`POST /_sim/clock` con `now`). Con `"fijo": true` el tiempo no avanza: adelántalo entre envíos o el control de flujo dará fallo.
 
 Úsalo al final de tus tests de extremo a extremo: `expect((await fetch(url + '/_sim/report').then(r => r.json())).resultado).toBe('apto')`.
 
@@ -156,6 +156,7 @@ Es una herramienta local de pruebas, sin autenticación.
   - Cabecera: `ObligadoEmision` con letra o dígito de control incorrecto → 4116; fuera del censo → 4104; con otro `NombreRazon` → 4104 (**código simulado**: la AEAT no publica uno para el nombre). `Representante`: 4117 / 4123 / 4124. Todos rechazan el envío entero.
   - Por registro: un `IDDestinatario` con NIF fuera del censo, con letra de control incorrecta o con otro nombre → 1193. NIF de `Tercero` → 1110 (**código simulado**: 1109 y 1110 tienen el mismo texto y la AEAT no dice a qué bloque va cada uno). Los `IDOtro` no se comprueban.
   - El nombre se compara sin mayúsculas, tildes ni espacios repetidos (supuesto: la AEAT no publica cómo compara).
+  - Control de los NIF: letra del DNI, NIE (X/Y/Z) y K/L/M; en personas jurídicas, letra si empieza por N, P, Q, R, S o W, dígito si empieza por A, B, E o H, y cualquiera de los dos en el resto.
 - **Control de flujo**: `TiempoEsperaEnvio` es fijo (`--wait`) y no se penaliza a quien envía antes de tiempo: se anota como fallo en el informe de conformidad.
 - **Reloj**: con `/_sim/clock` o `--now`, las validaciones de fechas (1112, 1152…), `TimestampPresentacion` y el informe usan la hora simulada.
 - **SOAP Fault**: HTTP 500 y `faultcode` `env:Client`, como manda SOAP 1.1. El formato `Codigo[NNNN].texto` copia el ejemplo del manual; el contenido exacto de `detail` de la AEAT no se reproduce.

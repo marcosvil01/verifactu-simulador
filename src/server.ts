@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { leerCenso, type Censo } from './censo.js';
 import { err } from './errores.js';
-import { Informe } from './informe.js';
+import { Informe, numerosDeSerie } from './informe.js';
 import { validarQr } from './qr.js';
 import { Reloj } from './reloj.js';
 import { procesarSoap } from './soap.js';
@@ -77,7 +77,7 @@ export function crearServidor(opts: OpcionesServidor = {}): Server & Simulador {
     }
 
     // --- Administración del simulador (no existe en la AEAT) ---
-    // Exigir JSON obliga al navegador a hacer preflight CORS, que este servidor nunca concede.
+    // Exigir JSON obliga al navegador a hacer preflight CORS, que este servidor nunca concede (DELETE siempre lo hace).
     if (url.pathname.startsWith('/_sim/') && (req.method === 'POST' || req.method === 'PUT') && !/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
       return enviar(415, 'text/plain; charset=utf-8', 'Content-Type debe ser application/json');
     }
@@ -139,17 +139,6 @@ export function crearServidor(opts: OpcionesServidor = {}): Server & Simulador {
     });
   });
   return Object.assign(servidor, { store, fallos, reloj, informe, censo });
-}
-
-/**
- * NumSerieFactura de los registros de una petición que no se procesa (fallo inyectado), para el informe. Sin validar el XML.
- * Solo dentro de IDFactura: el de RegistroAnterior es otro registro, que no hay que reenviar.
- */
-function numerosDeSerie(xml: string): string[] {
-  return [...xml.matchAll(/<(?:[\w.-]+:)?IDFactura>([\s\S]*?)<\/(?:[\w.-]+:)?IDFactura>/g)]
-    .map((m) => /<(?:[\w.-]+:)?NumSerieFactura(?:Anulada)?>([^<]{1,60})</.exec(m[1])?.[1])
-    .filter((n): n is string => n !== undefined)
-    .slice(0, 1000);
 }
 
 function leerJson(cuerpo: string): unknown {

@@ -31,6 +31,17 @@ const COMPROBACIONES: Array<[string, string, Nivel, string]> = [
 
 const CADENA = new Set([2002, 2003, 2007, 2008]);
 
+/**
+ * NumSerieFactura de los registros de una petición que no se procesa (fallo inyectado). Sin validar el XML.
+ * Solo dentro de IDFactura (el de RegistroAnterior es otro registro); interior acotado para que no sea cuadrático.
+ */
+export function numerosDeSerie(xml: string): string[] {
+  return [...xml.matchAll(/<(?:[\w.-]+:)?IDFactura>([\s\S]{0,2000}?)<\/(?:[\w.-]+:)?IDFactura>/g)]
+    .map((m) => /<(?:[\w.-]+:)?NumSerieFactura(?:Anulada)?>([^<]{1,60})</.exec(m[1])?.[1])
+    .filter((n): n is string => n !== undefined)
+    .slice(0, 1000);
+}
+
 export class Informe {
   private totales = { peticiones: 0, registros: 0, correctos: 0, aceptadosConErrores: 0, rechazados: 0 };
   private casos = new Map<string, { total: number; ejemplos: Ejemplo[] }>();
@@ -76,7 +87,7 @@ export class Informe {
     if (limite !== undefined && t < limite && e.lineas.length < 1000) {
       this.anotar('controlFlujo', { momento, NumSerieFactura: e.lineas[0]?.NumSerieFactura, detalle: `${Math.ceil((limite - t) / 1000)} s antes de lo permitido, con ${e.lineas.length} registros` });
     }
-    this.siguiente.set(e.sif, t + e.tiempoEspera * 1000);
+    if (this.siguiente.has(e.sif) || this.siguiente.size < MAX_PENDIENTES) this.siguiente.set(e.sif, t + e.tiempoEspera * 1000);
 
     for (const l of e.lineas) {
       this.totales.registros++;
@@ -89,7 +100,7 @@ export class Informe {
         if (e.incidencia) this.reenvios.conIncidencia++;
       }
       const ej = { momento, NumSerieFactura: l.NumSerieFactura, detalle: `${l.tipo} ${l.estado}${l.codigo ? ` (${l.codigo})` : ''}` };
-      if (l.estado === 'Incorrecto' && l.codigo !== 3000) {
+      if (l.estado === 'Incorrecto' && l.codigo !== 3000 && !e.forzado) {
         if (!this.pendientes.has(l.factura) && this.pendientes.size < MAX_PENDIENTES) this.pendientes.set(l.factura, ej);
       } else if (l.estado !== 'Incorrecto' && l.tipo === 'Alta') {
         this.pendientes.delete(l.factura);
